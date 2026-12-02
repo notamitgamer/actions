@@ -6,12 +6,17 @@
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#0f1115">
 <title>Actions</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2322c55e'/%3E%3Cpath d='M12 9l11 7-11 7z' fill='%230f1115'/%3E%3C/svg%3E">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Actions">
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
 <header>
-  <h1 id="title">Runs</h1>
+  <div class="brand"><img src="/icon.svg" alt="" width="30" height="30"><h1 id="title">Runs</h1></div>
   <button id="refresh" aria-label="Refresh">↻</button>
 </header>
 <main id="view"></main>

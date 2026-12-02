@@ -233,3 +233,5 @@ $("#refresh").onclick = route;
 window.addEventListener("hashchange", route);
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !sheet.hidden) closeSheet(); });
 route();
+
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});

@@ -5,6 +5,7 @@ html{background:var(--bg)}
 body{margin:0;font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--text);background:var(--bg);padding-bottom:calc(64px + env(safe-area-inset-bottom))}
 header{position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-content:space-between;padding:calc(10px + env(safe-area-inset-top)) 16px 10px;background:var(--bg);border-bottom:1px solid var(--line)}
 h1{font-size:20px;margin:0}
+.brand{display:flex;align-items:center;gap:10px}.brand img{border-radius:8px;display:block}
 button,select,input,textarea{font:inherit;color:inherit}
 button{cursor:pointer}
 #refresh{background:none;border:0;font-size:22px;width:44px;height:44px;margin-right:-10px;color:var(--mute)}
