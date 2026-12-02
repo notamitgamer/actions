@@ -6,7 +6,7 @@
   "routes": [{ "pattern": "actions.amit.is-a.dev", "custom_domain": true }],
   "assets": { "directory": "public", "binding": "ASSETS" },
   "triggers": { "crons": ["* * * * *"] },
-  "d1_databases": [{ "binding": "DB", "database_name": "actions", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }],
+  "d1_databases": [{ "binding": "DB", "database_name": "actions", "database_id": "c4dc7222-20a9-4524-b6d8-b9bd81d16c24", "migrations_dir": "migrations" }],
   // Not secret. Secrets are listed in README.md.
   "vars": {
     "APP_URL": "https://actions.amit.is-a.dev",
