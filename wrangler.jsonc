@@ -1,0 +1,18 @@
+{
+  "name": "actions-dashboard",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-06-01",
+  "workers_dev": false,
+  "routes": [{ "pattern": "actions.amit.is-a.dev", "custom_domain": true }],
+  "assets": { "directory": "public", "binding": "ASSETS" },
+  "triggers": { "crons": ["* * * * *"] },
+  "d1_databases": [{ "binding": "DB", "database_name": "actions", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }],
+  // Not secret. Secrets are listed in README.md.
+  "vars": {
+    "APP_URL": "https://actions.amit.is-a.dev",
+    "ALLOWED_USER_ID": "199483577",
+    "ALLOWED_ORGS": "",
+    "TZ_OFFSET_MINUTES": "330",
+    "HF_BUCKET": ""
+  }
+}
