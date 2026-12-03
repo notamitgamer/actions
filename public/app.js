@@ -118,14 +118,21 @@ function sumHTML(s) {
     <div class="nums"><span class="success"><i></i>${ok} passed</span><span class="failure"><i></i>${bad} failed</span><span class="active"><i></i>${run} running</span></div></div>
     <div class="bars">${bars}</div></section>`;
 }
+/** Repo dropdown with a search box. items: [{id, name, owner}], cur: selected id ("" or 0 = all). */
+function repoPicker(items, cur, act, total) {
+  const sel = items.find((i) => String(i.id) === String(cur));
+  const row = (id, name, owner, on) => `<button class="ddi ${on ? "on" : ""}" data-act="${act}" data-id="${esc(String(id))}" data-q="${esc((owner + "/" + name).toLowerCase())}"><span class="grow">${esc(name)}<small>${esc(owner)}</small></span>${on ? ic("check") : ""}</button>`;
+  return `<div class="dd"><button class="ddbtn ${sel ? "on" : ""}" data-act="dd" aria-haspopup="listbox">${ic("repo")}<span class="grow">${sel ? esc(sel.name) : "All repos"}</span>${total ? `<span class="n">${total}</span>` : ""}${ic("chev", "chev")}</button>
+    <div class="ddp" hidden><div class="ddsearch">${ic("search")}<input class="ddq" type="search" placeholder="Search repos" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Search repos"></div>
+    <div class="ddl">${row("", "All repos", "every repository", !sel)}${items.map((i) => row(i.id, i.name, i.owner, sel && sel.id === i.id)).join("")}<div class="ddnone" hidden>No repo matches</div></div></div></div>`;
+}
 function chipsHTML(s) {
   const w = s.week || {};
   const st = [["all", "All", 0], ["failure", "Failed", w.failure || 0], ["active", "Running", w.active || 0], ["success", "Passed", 0]];
   const repos = (s.repos || []).filter((r) => r.last_run);
   const scoped = state.workflow ? `<button class="chip sm on" data-act="clearwf">${esc(state.wfName || "Workflow")} ${ic("x")}</button>` : "";
   return `<div class="chips">${st.map(([k, n, c]) => `<button class="chip ${state.filter === k ? "on" : ""}" data-act="filter" data-id="${k}">${n}${c ? `<span class="n">${c}</span>` : ""}</button>`).join("")}</div>
-    ${repos.length > 1 ? `<div class="chips">${scoped}<button class="chip sm ${!state.repo && !state.workflow ? "on" : ""}" data-act="repo" data-id="0">All repos</button>${repos.map((r) =>
-      `<button class="chip sm ${state.repo === r.id ? "on" : ""}" data-act="repo" data-id="${r.id}">${esc(r.full_name.split("/")[1])}</button>`).join("")}</div>` : scoped ? `<div class="chips">${scoped}</div>` : ""}`;
+    ${repos.length > 1 ? `<div class="chips pick">${repoPicker(repos.map((r) => ({ id: r.id, name: r.full_name.split("/")[1], owner: r.full_name.split("/")[0] })), state.workflow ? 0 : state.repo, "repo")}${scoped}</div>` : scoped ? `<div class="chips">${scoped}</div>` : ""}`;
 }
 function runItem(r) {
   const k = kind(r), d = k === "active" ? dur(r.started_at || r.created_at, new Date()) : dur(r.started_at || r.created_at, r.updated_at);
@@ -179,7 +186,7 @@ async function showRuns(fresh) {
   const [s, list] = await Promise.all([api("/summary"), api("/runs?" + query(0))]);
   if (my !== state.seq) return;
   state.summary = s; state.tz = s.tz; state.list = list; state.done = list.length < 30; state.fetchedAt = Date.now();
-  $("#sumwrap").innerHTML = sumHTML(s); $("#chipwrap").innerHTML = chipsHTML(s); renderList(); updateSub();
+  $("#sumwrap").innerHTML = sumHTML(s); if (!ddOpen()) $("#chipwrap").innerHTML = chipsHTML(s); renderList(); updateSub();
 }
 
 /* ---------- workflows ---------- */
@@ -200,12 +207,13 @@ async function showWorkflows(fresh) {
   if (!list.length) { view.innerHTML = empty("flows", "No workflows yet", "Workflows from repos the GitHub App can see will appear here."); updateSub(); return; }
   renderWf();
 }
+const ddOpen = () => !!document.querySelector(".ddp:not([hidden])");
 function renderWf() {
+  if (ddOpen()) return; // don't yank the list away while someone is searching
   const list = state.wf, repos = [...new Set(list.map((w) => w.repo))];
   if (state.wfRepo && !repos.includes(state.wfRepo)) state.wfRepo = "";
   const shown = state.wfRepo ? list.filter((w) => w.repo === state.wfRepo) : list;
-  const chips = repos.length > 1 ? `<div class="chips"><button class="chip sm ${!state.wfRepo ? "on" : ""}" data-act="wfrepo" data-id="">All repos<span class="n">${list.length}</span></button>${repos.map((r) =>
-    `<button class="chip sm ${state.wfRepo === r ? "on" : ""}" data-act="wfrepo" data-id="${esc(r)}">${esc(r.split("/")[1])}</button>`).join("")}</div>` : "";
+  const chips = repos.length > 1 ? `<div class="chips pick">${repoPicker(repos.map((r) => ({ id: r, name: r.split("/")[1], owner: r.split("/")[0] })), state.wfRepo, "wfrepo", list.length)}</div>` : "";
   let out = chips, cur = "";
   for (const w of shown) {
     if (w.repo !== cur) { cur = w.repo; const n = shown.filter((x) => x.repo === cur).length; out += `<div class="rg"><span>${esc(cur)}</span><span>${n} workflow${n > 1 ? "s" : ""}</span></div>`; }
@@ -408,17 +416,31 @@ async function refreshNow(opts = {}) {
   finally { state.busy = false; b.classList.remove("spin"); }
 }
 
+function toggleDd(dd, force) {
+  const p = $(".ddp", dd), open = force ?? p.hidden;
+  document.querySelectorAll(".ddp").forEach((x) => { if (x !== p) x.hidden = true; });
+  p.hidden = !open; dd.classList.toggle("open", open);
+  if (open) { const q = $(".ddq", p); q.value = ""; filterDd(p, ""); setTimeout(() => q.focus({ preventScroll: true }), 30); const on = $(".ddi.on", p); if (on) on.scrollIntoView({ block: "nearest" }); }
+}
+function filterDd(p, v) {
+  v = v.trim().toLowerCase(); let n = 0;
+  p.querySelectorAll(".ddi").forEach((b) => { const hit = !v || b.dataset.q.includes(v); b.hidden = !hit; if (hit) n++; });
+  $(".ddnone", p).hidden = n > 0;
+}
+document.addEventListener("input", (e) => { if (e.target.classList.contains("ddq")) filterDd(e.target.closest(".ddp"), e.target.value); });
+document.addEventListener("pointerdown", (e) => { if (!e.target.closest(".dd")) document.querySelectorAll(".ddp:not([hidden])").forEach((p) => toggleDd(p.closest(".dd"), false)); });
 document.addEventListener("click", (e) => {
   const a = e.target.closest("a[href]");
   if (a && !a.dataset.act) return; // real links (tabs, run rows, GitHub) just navigate
   const t = e.target.closest("[data-act]"); if (!t) return;
   const { act, id } = t.dataset;
+  if (act === "dd") { toggleDd(t.closest(".dd")); return; }
   if (act === "close") closeSheet();
   else if (act === "filter") { state.filter = id; reloadRuns(); }
   else if (act === "repo") { state.repo = Number(id); state.workflow = 0; reloadRuns(); }
   else if (act === "clearwf") { state.workflow = 0; reloadRuns(); }
   else if (act === "reset") { state.filter = "all"; state.repo = 0; state.workflow = 0; reloadRuns(); }
-  else if (act === "wfrepo") { state.wfRepo = id; renderWf(); scrollTo(0, 0); }
+  else if (act === "wfrepo") { state.wfRepo = id; toggleDd(t.closest(".dd"), false); renderWf(); scrollTo(0, 0); }
   else if (act === "wf") location.hash = "#wf/" + id;
   else if (act === "wfruns") { state.workflow = Number(id); state.wfName = t.dataset.name || ""; state.repo = 0; state.filter = "all"; state.mounted = ""; hideSheet(); location.hash = "#runs"; }
   else if (act === "dispatch") dispatchWf(id, t);
@@ -441,7 +463,7 @@ document.addEventListener("click", (e) => {
   else if (act === "retry") route();
 });
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && sheetOpen()) closeSheet();
+  if (e.key === "Escape") { const o = document.querySelector(".ddp:not([hidden])"); if (o) toggleDd(o.closest(".dd"), false); else if (sheetOpen()) closeSheet(); }
   if ((e.key === "Enter" || e.key === " ") && e.target.matches && e.target.matches("[role=button]")) { e.preventDefault(); e.target.click(); }
 });
 $("#refresh").addEventListener("click", () => refreshNow());

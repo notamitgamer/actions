@@ -1,19 +1,18 @@
 @font-face{font-family:"Noto Sans Mono";src:url(/fonts/noto-sans-mono-latin-wght-normal.woff2) format("woff2");font-weight:100 900;font-style:normal;font-display:swap}
 :root{
-  /* Ayu Dark colours on true black (AMOLED): surfaces step up from #000 through Ayu's own #0b0e14 */
-  --bg:#000;--surface:#0b0e14;--surface2:#131721;--line:#161a23;--line2:#252b38;
-  --text:#e6e1cf;--mute:#9a9b9a;--faint:#5c6773;
-  --ok:#aad94c;--bad:#f07178;--warn:#ffb454;--run:#59c2ff;--acc:#e6b450;--accfg:#1a1300;
+  /* Anthropic brand colours (Clay, Ivory, Slate, Kraft, Green, Blue) on true black for AMOLED */
+  --bg:#000;--surface:#141413;--surface2:#1f1e1d;--line:#262624;--line2:#3d3d3a;
+  --text:#faf9f5;--mute:#b0aea5;--faint:#87867f;
+  --ok:#8dbb6a;--bad:#ef6b73;--warn:#e3b04b;--run:#7eb0e0;--acc:#d97757;--accfg:#1a0d08;
   --shadow:0 12px 32px rgba(0,0,0,.5);
   --font:"Noto Sans Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
   --nav:calc(84px + env(safe-area-inset-bottom));
 }
 @media (prefers-color-scheme:light){:root{
-  /* Ayu Light */
-  --bg:#f3f4f5;--surface:#fcfcfc;--surface2:#f0f1f2;--line:#e6e7e8;--line2:#d5d8db;
-  --text:#4d5258;--mute:#6c7680;--faint:#8a9199;
-  --ok:#6c8f00;--bad:#d9444a;--warn:#c76a00;--run:#2a82c4;--acc:#c77a00;--accfg:#fff;
-  --shadow:0 12px 32px rgba(20,25,40,.16)}}
+  --bg:#faf9f5;--surface:#fff;--surface2:#f0eee6;--line:#e8e6dc;--line2:#d1cfc5;
+  --text:#141413;--mute:#5e5d59;--faint:#87867f;
+  --ok:#5c7a3f;--bad:#c9393f;--warn:#a8680f;--run:#3b79b8;--acc:#c15f3c;--accfg:#fff;
+  --shadow:0 12px 32px rgba(20,20,19,.14)}}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html{background:var(--bg);-webkit-text-size-adjust:100%}
 body{margin:0;font:13.5px/1.5 var(--font);color:var(--text);background:var(--bg);padding-bottom:var(--nav);font-variant-ligatures:none;-webkit-font-smoothing:antialiased}
@@ -203,3 +202,28 @@ nav a[data-t=status].pop .ic{animation-name:tabbeat}
 @keyframes tabspin{0%{transform:rotate(-70deg) scale(.75)}60%{transform:rotate(12deg) scale(1.15)}100%{transform:none}}
 @keyframes tabbeat{0%{transform:scale(.75)}35%{transform:scale(1.25)}60%{transform:scale(.95)}100%{transform:none}}
 @media (prefers-reduced-motion:reduce){nav a.pop .ic{animation:none}}
+
+/* repo dropdown */
+.chips.pick{overflow:visible;flex-wrap:wrap;position:relative;z-index:25}
+.dd{position:relative;min-width:0;max-width:100%}
+.ddbtn{display:flex;align-items:center;gap:9px;min-height:40px;padding:0 12px;border-radius:14px;border:1px solid var(--line2);background:var(--surface);font-weight:500;max-width:100%}
+.ddbtn.on,.dd.open .ddbtn{border-color:var(--acc)}
+.ddbtn .grow{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
+.ddbtn .n{font-size:11px;padding:1px 7px;border-radius:99px;background:var(--surface2);color:var(--mute)}
+.ddbtn .ic{width:16px;height:16px;color:var(--mute)}
+.ddbtn .chev{transform:rotate(90deg);transition:transform .2s}
+.dd.open .chev{transform:rotate(-90deg)}
+.ddp{position:absolute;left:0;top:calc(100% + 6px);width:min(330px,calc(100vw - 32px));background:var(--surface);border:1px solid var(--line2);border-radius:16px;box-shadow:var(--shadow);overflow:hidden;transform-origin:top left;animation:ddin .16s ease-out}
+@keyframes ddin{from{opacity:0;transform:translateY(-6px) scale(.98)}}
+.ddsearch{display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid var(--line);color:var(--faint)}
+.ddq{flex:1;min-width:0;height:44px;border:0;background:none;outline:none;font-size:16px;-webkit-appearance:none;appearance:none}
+.ddq::placeholder{color:var(--faint)}
+.ddl{max-height:min(46dvh,320px);overflow-y:auto;overscroll-behavior:contain;padding:6px}
+.ddi{display:flex;align-items:center;gap:10px;width:100%;min-height:46px;padding:4px 10px;border-radius:10px;text-align:left}
+.ddi:active,.ddi.on{background:var(--surface2)}
+.ddi .grow{display:flex;flex-direction:column;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ddi small{color:var(--faint);font-size:11px}
+.ddi .ic{color:var(--acc);width:18px;height:18px}
+.ddi[hidden],.ddnone[hidden]{display:none}
+.ddnone{padding:14px;color:var(--faint);text-align:center}
+.ddq::-webkit-search-cancel-button{-webkit-appearance:none;display:none}
