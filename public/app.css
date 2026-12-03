@@ -132,13 +132,19 @@ a.card:active,.card[data-act]:active{transform:scale(.988);background:var(--surf
 .hint{font-size:11.5px;color:var(--faint);margin-top:8px;text-align:center}
 
 /* sheet */
-#sheet{position:fixed;inset:0;z-index:50}
-#sheet .scrim{position:absolute;inset:0;background:rgba(0,0,0,.6);opacity:0;transition:opacity .22s}
+#sheet{position:fixed;inset:0;z-index:50;visibility:hidden;pointer-events:none;transition:visibility 0s linear .32s}
+#sheet.open{visibility:visible;pointer-events:auto;transition-delay:0s}
+#sheet .scrim{position:absolute;inset:0;background:rgba(0,0,0,.6);opacity:0;transition:opacity .3s ease;will-change:opacity}
 #sheet section{position:absolute;left:0;right:0;bottom:0;margin:0 auto;max-width:720px;max-height:92dvh;overflow-y:auto;overscroll-behavior:contain;
   background:var(--bg);border:1px solid var(--line2);border-bottom:0;border-radius:26px 26px 0 0;padding:8px 18px calc(26px + env(safe-area-inset-bottom));
-  transform:translateY(100%);transition:transform .28s cubic-bezier(.2,.85,.25,1);box-shadow:var(--shadow)}
+  transform:translate3d(0,100%,0);transition:transform .32s cubic-bezier(.22,1,.36,1);will-change:transform;contain:layout paint;touch-action:pan-y;box-shadow:0 -8px 30px rgba(0,0,0,.25)}
 #sheet.open .scrim{opacity:1}
-#sheet.open section{transform:none}
+#sheet.open section{transform:translate3d(0,0,0)}
+#sheet:not(.open) section{transition-duration:.24s;transition-timing-function:cubic-bezier(.4,0,.8,.6)}
+/* blur layers behind a moving sheet force re-blur every frame */
+body.sheet-open{overflow:hidden}
+body.sheet-open header,body.sheet-open nav{-webkit-backdrop-filter:none;backdrop-filter:none}
+@media (prefers-reduced-motion:reduce){#sheet section,#sheet .scrim{transition-duration:.01s}}
 .grab{width:44px;height:5px;border-radius:3px;background:var(--line2);margin:4px auto 16px}
 .head{display:flex;gap:14px;align-items:center}
 .head h2{font-size:17px;line-height:1.3;margin:0;font-weight:700;word-break:break-word}
