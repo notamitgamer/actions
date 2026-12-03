@@ -60,6 +60,8 @@ http.createServer((req, res) => {
   if (p === "/app/installations") return send(res, 200, [{ id: 9, account: ME }]);
   if (p === "/app/installations/9/access_tokens" && req.method === "POST") return send(res, 201, { token: "ghs_mock" });
   if (p === "/installation/repositories") return send(res, 200, { repositories: repos.map(({ owner, ...r }) => r) });
+  if ((m = /^\/repos\/[^/]+\/([^/]+)\/contents\/(.+)$/.exec(p))) { const f = decodeURIComponent(m[2]); const body = f.includes("archive") ? "name: x\non:\n  schedule:\n    - cron: '41 */6 * * *'\n" : "name: x\non:\n  # workflow_dispatch:\n  push:\n  workflow_dispatch:\n  schedule:\n    - cron: '7 * * * *'\n"; return send(res, 200, f.includes("deploy.yml") ? "name: d\non: [push]\n" : body); }
+  if ((m = /^\/repos\/[^/]+\/([^/]+)\/actions\/workflows\/(\d+)\/dispatches$/.exec(p)) && req.method === "POST") { stats.dispatched = (stats.dispatched || 0) + 1; res.writeHead(204); return res.end(); }
   if ((m = /^\/repos\/[^/]+\/([^/]+)\/actions\/workflows$/.exec(p))) { const r = repos.find((x) => x.name === m[1]); return send(res, 200, { workflows: workflows[r.id] }); }
   if ((m = /^\/repos\/[^/]+\/([^/]+)\/actions\/runs$/.exec(p))) {
     const r = repos.find((x) => x.name === m[1]); const per = Number(u.searchParams.get("per_page")) || 30, page = Number(u.searchParams.get("page")) || 1;

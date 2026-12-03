@@ -218,15 +218,34 @@ async function wfSheet(id) {
   const w = state.wf.find((x) => x.id === id);
   if (!w) { openSheet(`<div class="grab"></div>${empty("alert", "Workflow not found", "It may have been removed.")}`); return; }
   const last = w.history[0], k = last ? kind(last) : "none", file = wfFile(w);
+  state.sheetWf = w.id;
   openSheet(`<div class="grab"></div><div class="head">${sicon(k, "lg")}<div class="grow"><h2>${esc(w.name)}</h2><p>${esc(w.repo)}</p></div></div>
     <h3>Last ${w.history.length} runs</h3>${strip(w, "lg")}
     <div class="facts"><div class="fact"><small>Last run</small><b>${last ? esc(ago(last.created_at)) : "never"}</b></div>
       <div class="fact"><small>Result</small><b>${last ? esc(label(last)) : "–"}</b></div>
       <div class="fact"><small>File</small><b>${esc(file || w.path)}</b></div><div class="fact"><small>Branch</small><b>${esc(w.default_branch)}</b></div></div>
-    <div class="btns"><a class="btn pri" href="${esc(triggerUrl(w))}" target="_blank" rel="noopener">${ic("bolt")} Trigger on GitHub</a>
-      <button class="btn" data-act="wfruns" data-id="${w.id}" data-name="${esc(w.name)}">${ic("runs")} See its runs here</button>
-      ${file ? `<a class="btn" href="https://github.com/${esc(w.repo)}/blob/${encodeURIComponent(w.default_branch)}/${esc(w.path)}" target="_blank" rel="noopener">${ic("file")} View workflow file</a>` : ""}</div>
-    <div class="hint">Opens GitHub's Run workflow page. The workflow needs a <code>workflow_dispatch</code> trigger.</div>`);
+    <div id="wfact"><button class="btn pri" disabled>${ic("bolt")} Checking…</button></div>
+    <div class="btns"><button class="btn" data-act="wfruns" data-id="${w.id}" data-name="${esc(w.name)}">${ic("runs")} See its runs here</button>
+      ${file ? `<a class="btn" href="https://github.com/${esc(w.repo)}/blob/${encodeURIComponent(w.default_branch)}/${esc(w.path)}" target="_blank" rel="noopener">${ic("file")} View workflow file</a>` : ""}</div>`);
+  wfAction(w);
+}
+async function wfAction(w) {
+  let i;
+  try { i = await api(`/workflows/${w.id}/info`); } catch (e) { i = { dispatch: false, crons: [], reason: e.message }; }
+  const box = $("#wfact"); if (!box || state.sheetWf !== w.id) return;
+  const cron = i.crons.length ? `<h3>Schedule</h3><div class="t3">${i.crons.map((c) => `<code>${esc(c)}</code>`).join(" ")} (UTC, set in the workflow file)</div>` : "";
+  box.innerHTML = i.dispatch
+    ? `<div class="btns"><button class="btn pri" data-act="dispatch" data-id="${w.id}">${ic("bolt")} Run now on ${esc(i.ref)}</button></div>${cron}`
+    : `<div class="btns"><a class="btn pri" href="${esc(triggerUrl(w))}" target="_blank" rel="noopener">${ic("bolt")} Open on GitHub</a></div><div class="hint">${esc(i.reason)}</div>${cron}`;
+}
+async function dispatchWf(id, btn) {
+  if (btn.disabled) return; btn.disabled = true; const t = btn.innerHTML; btn.innerHTML = `${ic("bolt")} Starting…`;
+  try {
+    await api(`/workflows/${id}/dispatch`, { method: "POST", body: {} });
+    toast("Started. It will show up in Runs in a few seconds");
+    setTimeout(() => refreshNow({ quiet: true }), 5000);
+  } catch (e) { toast(e.message); }
+  btn.disabled = false; btn.innerHTML = t;
 }
 
 /* ---------- run detail ---------- */
@@ -402,6 +421,7 @@ document.addEventListener("click", (e) => {
   else if (act === "wfrepo") { state.wfRepo = id; renderWf(); scrollTo(0, 0); }
   else if (act === "wf") location.hash = "#wf/" + id;
   else if (act === "wfruns") { state.workflow = Number(id); state.wfName = t.dataset.name || ""; state.repo = 0; state.filter = "all"; state.mounted = ""; hideSheet(); location.hash = "#runs"; }
+  else if (act === "dispatch") dispatchWf(id, t);
   else if (act === "job") toggleJob(id);
   else if (act === "arch") {
     const box = $("#archbox"); box.innerHTML = '<div class="t3" style="margin-top:12px">Loading archived log…</div>';
@@ -435,3 +455,7 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden && Da
 
 route().then(() => refreshNow({ quiet: true }));
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+$("#tabs").addEventListener("click", (e) => {
+  const a = e.target.closest("a[data-t]"); if (!a) return;
+  a.classList.remove("pop"); void a.offsetWidth; a.classList.add("pop");
+});
