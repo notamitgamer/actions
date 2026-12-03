@@ -2,8 +2,8 @@ import { api, archiveApi, json } from "./api.ts";
 import { callback, cookie, login, session } from "./auth.ts";
 import { safeEqual } from "./crypto.ts";
 import { Env, HttpError } from "./env.ts";
-import { runDue } from "./schedule.ts";
-import { syncStep } from "./sync.ts";
+import { configure } from "./github.ts";
+import { poll, syncRepos } from "./sync.ts";
 import { webhook } from "./webhook.ts";
 
 async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
@@ -30,6 +30,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
 
 export default {
   async fetch(req, env, ctx) {
+    configure(env);
     try {
       return await route(req, env, ctx);
     } catch (e) {
@@ -38,9 +39,11 @@ export default {
       return json({ error: "Something went wrong" }, 500);
     }
   },
-  async scheduled(controller, env, ctx) {
-    await runDue(env);
-    // Every 5 minutes, one sync step: continues backfill, or catches webhooks missed on repos idle for 6h.
-    if (new Date(controller.scheduledTime).getUTCMinutes() % 5 === 0) await syncStep(env, Date.now() - 6 * 3_600_000);
+  async scheduled(controller, env) {
+    configure(env);
+    // Every 30 minutes: pick up repos added to or removed from the GitHub App.
+    if (new Date(controller.scheduledTime).getUTCMinutes() % 30 === 0) await syncRepos(env).catch((e) => console.log("syncRepos", e.message));
+    // Every minute: look for new runs (cheap thanks to ETags).
+    await poll(env, 8).catch((e) => console.log("poll", e.message));
   },
 } satisfies ExportedHandler<Env>;
