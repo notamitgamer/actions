@@ -1,237 +1,413 @@
 "use strict";
-const $ = (s) => document.querySelector(s);
-const view = $("#view"), sheet = $("#sheet");
-const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const state = { filter: "all", repo: 0, workflow: 0, tz: 330, timer: 0 };
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const view = $("#view"), sheet = $("#sheet"), sec = $("section", sheet);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const ic = (n, cls = "") => `<svg class="ic ${cls}" aria-hidden="true"><use href="#i-${n}"/></svg>`;
+const state = { tz: 330, tab: "", mounted: "", filter: "all", repo: 0, workflow: 0, wfName: "", list: [], done: false, loading: false,
+  summary: null, wf: [], fetchedAt: 0, inApp: false, busy: false, seq: 0, sheetRun: 0, logs: {}, io: null };
 
+/* ---------- network ---------- */
 async function api(path, opts = {}) {
-  const res = await fetch("/api" + path, { ...opts, headers: { "Content-Type": "application/json" },
+  const res = await fetch("/api" + path, { method: opts.method || "GET", cache: "no-store", headers: { "Content-Type": "application/json" },
     body: opts.body ? JSON.stringify(opts.body) : undefined });
   if (res.status === 401) { location.href = "/auth/login"; throw new Error("signing in"); }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || "Request failed (" + res.status + ")");
   return data;
 }
-function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove("show"), 2800); }
-async function act(btn, fn, ok) {
-  btn.disabled = true;
-  try { await fn(); if (ok) toast(ok); } catch (e) { toast(e.message); } finally { btn.disabled = false; }
+async function fetchText(url) {
+  const res = await fetch(url, { cache: "no-store" });
+  if (res.status === 401) { location.href = "/auth/login"; throw new Error("signing in"); }
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "Not available");
+  return res.text();
 }
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const ago = (iso) => {
-  const s = Math.max(0, (Date.now() - new Date(iso)) / 1000);
-  if (s < 60) return "just now";
-  if (s < 3600) return Math.floor(s / 60) + "m ago";
+/* ---------- time (all in the dashboard's configured offset, so lists and chart agree) ---------- */
+const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const ms = (x) => (typeof x === "number" ? x : Date.parse(x));
+const loc = (t) => new Date(ms(t) + state.tz * 60000);
+const dayKey = (t) => loc(t).toISOString().slice(0, 10);
+const hm = (t) => { const d = loc(t); const h = d.getUTCHours(); return `${h % 12 || 12}:${String(d.getUTCMinutes()).padStart(2, "0")} ${h >= 12 ? "pm" : "am"}`; };
+const stamp = (t) => { const d = loc(t); return `${d.getUTCDate()} ${MON[d.getUTCMonth()]}, ${hm(t)}`; };
+const dayLabel = (key) => {
+  if (key === dayKey(Date.now())) return "Today";
+  if (key === dayKey(Date.now() - 864e5)) return "Yesterday";
+  const d = new Date(key + "T00:00:00Z");
+  return `${DOW[d.getUTCDay()]}, ${d.getUTCDate()} ${MON[d.getUTCMonth()]}`;
+};
+const ago = (t) => {
+  const s = Math.max(0, (Date.now() - ms(t)) / 1000);
+  if (s < 45) return "just now";
+  if (s < 3600) return Math.round(s / 60) + "m ago";
   if (s < 86400) return Math.floor(s / 3600) + "h ago";
   return Math.floor(s / 86400) + "d ago";
 };
-const when = (ms) => ms ? new Date(ms + state.tz * 60000).toISOString().slice(0, 16).replace("T", " ") : "never";
-const dur = (a, b) => { const s = Math.round((new Date(b) - new Date(a)) / 1000); return s < 0 || isNaN(s) ? "" : s < 60 ? s + "s" : Math.floor(s / 60) + "m " + (s % 60) + "s"; };
-const kind = (r) => r.status !== "completed" ? "active" : r.conclusion || "skipped";
-const label = (r) => r.status !== "completed" ? r.status.replace("_", " ") : (r.conclusion || "done").replace("_", " ");
-const dot = (k) => `<span class="dot ${k}" title="${k}"></span>`;
-const empty = (t) => `<div class="empty">${t}</div>`;
+const dur = (a, b) => {
+  const s = Math.round((ms(b) - ms(a)) / 1000);
+  if (!(s >= 0)) return "";
+  if (s < 60) return s + "s";
+  if (s < 3600) return Math.floor(s / 60) + "m " + String(s % 60).padStart(2, "0") + "s";
+  return Math.floor(s / 3600) + "h " + String(Math.floor((s % 3600) / 60)).padStart(2, "0") + "m";
+};
 
-function setTab(t, title) {
-  document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("on", a.dataset.t === t));
-  $("#title").textContent = title;
+/* ---------- run helpers ---------- */
+const FAIL = new Set(["failure", "timed_out", "startup_failure"]);
+function kind(r) {
+  if (r.status !== "completed") return "active";
+  if (r.conclusion === "success") return "success";
+  if (FAIL.has(r.conclusion)) return "failure";
+  return r.conclusion === "cancelled" ? "cancelled" : "skipped";
+}
+const label = (r) => (r.status !== "completed" ? r.status : r.conclusion || "done").replace(/_/g, " ");
+const EV = { workflow_dispatch: "manual", schedule: "scheduled", push: "push", pull_request: "pull request", dynamic: "dynamic", workflow_run: "chained", repository_dispatch: "api" };
+const evLabel = (e) => EV[e] || String(e || "").replace(/_/g, " ");
+const GLYPH = { success: '<path d="M5 12.5l4.2 4.2L19 7.5"/>', failure: '<path d="M7 7l10 10M17 7L7 17"/>', active: '<path d="M12 4a8 8 0 0 1 8 8"/>',
+  cancelled: '<rect x="8" y="8" width="8" height="8" rx="1.5"/>', skipped: '<path d="M7 12h10"/>', none: '<path d="M8 12h8"/>' };
+const sicon = (k, size = "") => `<span class="si ${k} ${size}" title="${k}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${GLYPH[k] || GLYPH.none}</svg></span>`;
+const safeUrl = (u) => (/^https:\/\//.test(u || "") ? esc(u) : "#");
+const skeleton = (n) => '<div class="sk"></div>'.repeat(n);
+const empty = (icon, title, text, extra = "") => `<div class="empty">${ic(icon)}<b>${esc(title)}</b>${esc(text)}${extra}</div>`;
+
+/* GitHub itself runs workflows now: we only link to its "Run workflow" page. */
+const wfFile = (w) => (w.path.startsWith(".github/workflows/") ? w.path.split("/").pop() : "");
+const triggerUrl = (w) => `https://github.com/${w.repo}/actions` + (wfFile(w) ? `/workflows/${encodeURIComponent(wfFile(w))}` : "");
+
+function toast(msg) {
+  const t = $("#toast"); t.textContent = msg; t.classList.add("show");
+  clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove("show"), 2600);
 }
 
-/* ---------- Runs ---------- */
-async function runs(append = 0) {
-  setTab("runs", "Runs");
-  const q = new URLSearchParams({ offset: append });
+/* ---------- header ---------- */
+function setTab(tab) {
+  state.tab = tab;
+  $("#title").textContent = { runs: "Runs", workflows: "Workflows", status: "Status" }[tab];
+  $$("nav a").forEach((a) => { const on = a.dataset.t === tab; a.classList.toggle("on", on); on ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"); });
+}
+function updateSub() {
+  const s = state.summary, el = $("#sub");
+  if (!state.fetchedAt) { el.innerHTML = "&nbsp;"; return; }
+  const stale = s && s.pollLast && Date.now() - s.pollLast > 5 * 60e3;
+  el.innerHTML = `${s && s.week && s.week.active ? '<span class="live"></span>' : ""}<span>Updated ${ago(state.fetchedAt)}</span>${stale ? '<span class="warn">· sync delayed</span>' : ""}`;
+}
+
+/* ---------- runs ---------- */
+function query(offset) {
+  const q = new URLSearchParams({ offset });
   if (state.filter !== "all") q.set("status", state.filter);
   if (state.repo) q.set("repo", state.repo);
   if (state.workflow) q.set("workflow", state.workflow);
-  const [list, sum] = await Promise.all([api("/runs?" + q), append ? null : api("/summary")]);
-  if (sum) state.tz = sum.tz;
-  const items = list.map((r) => `
-    <a class="card" href="#run/${r.id}"><div class="row">${dot(kind(r))}
-      <div class="grow"><div class="t">${esc(r.title || r.name)}</div>
-      <div class="m">${esc(r.repo.split("/")[1])} · ${esc(r.branch || "")} · ${esc(r.event)}</div></div>
-      <div class="m" style="text-align:right">${esc(label(r))}<br>${ago(r.created_at)}</div></div></a>`).join("");
-  const more = list.length === 30 ? `<button class="btn ghost more" data-more="${append + 30}" style="width:100%">Load more</button>` : "";
-  if (append) { view.querySelector(".more")?.remove(); view.insertAdjacentHTML("beforeend", items + more); return; }
-  const w = sum.week, none = !sum.repos.length;
-  const filters = [["all", "All"], ["failure", "Failed"], ["active", "Running"], ["success", "Passed"]];
-  const scope = state.repo || state.workflow ? `<button class="chip on" data-clear>✕ Filtered</button>` : "";
-  view.innerHTML = `
-    <div class="stats"><div class="stat"><b>${w.total || 0}</b><span>7 days</span></div>
-      <div class="stat"><b style="color:var(--ok)">${w.success || 0}</b><span>passed</span></div>
-      <div class="stat"><b style="color:var(--bad)">${w.failure || 0}</b><span>failed</span></div>
-      <div class="stat"><b style="color:var(--run)">${w.active || 0}</b><span>running</span></div></div>
-    <div class="chips">${scope}${filters.map(([k, n]) => `<button class="chip ${state.filter === k ? "on" : ""}" data-f="${k}">${n}</button>`).join("")}</div>
-    ${items || empty(none ? "No repositories yet.<br>Install the GitHub App, then open Status → Sync." : "No runs match.")}${more}`;
-  clearInterval(state.timer);
-  if (w.active) state.timer = setInterval(() => { if (!sheet.hidden || scrollY > 40 || document.hidden || !location.hash.startsWith("#runs")) return; route(); }, 15000);
+  return q;
+}
+function sumHTML(s) {
+  const w = s.week || {}, ok = w.success || 0, bad = w.failure || 0, run = w.active || 0, finished = ok + bad;
+  const rate = finished ? Math.round((ok / finished) * 100) : null;
+  const by = Object.fromEntries((s.days || []).map((d) => [d.d, d]));
+  const keys = []; for (let i = 6; i >= 0; i--) keys.push(dayKey(Date.now() - i * 864e5));
+  const max = Math.max(1, ...keys.map((k) => (by[k] ? by[k].n : 0)));
+  const bars = keys.map((k, i) => {
+    const d = by[k], n = d ? d.n : 0, other = n - (d ? (d.ok || 0) + (d.bad || 0) + (d.live || 0) : 0);
+    const inner = n ? `<div style="height:${Math.max(6, (n / max) * 100)}%">${[["ok", d.ok], ["bad", d.bad], ["live", d.live], ["", other]]
+      .map(([c, v]) => (v ? `<b class="${c}" style="flex:${v};${c ? "" : "background:var(--faint)"}"></b>` : "")).join("")}</div>` : '<div class="zero"></div>';
+    return `<div class="bcol ${i === 6 ? "today" : ""}" title="${esc(dayLabel(k))}: ${n} runs"><div class="bar">${inner}</div><span>${DOW[new Date(k + "T00:00:00Z").getUTCDay()][0]}</span></div>`;
+  }).join("");
+  return `<section class="card sum fade"><div class="sum-top"><div><div class="big">${rate === null ? "–" : rate + "<small>%</small>"}</div>
+    <div class="mut">pass rate · ${w.total || 0} runs in 7 days</div></div>
+    <div class="nums"><span class="success"><i></i>${ok} passed</span><span class="failure"><i></i>${bad} failed</span><span class="active"><i></i>${run} running</span></div></div>
+    <div class="bars">${bars}</div></section>`;
+}
+function chipsHTML(s) {
+  const w = s.week || {};
+  const st = [["all", "All", 0], ["failure", "Failed", w.failure || 0], ["active", "Running", w.active || 0], ["success", "Passed", 0]];
+  const repos = (s.repos || []).filter((r) => r.last_run);
+  const scoped = state.workflow ? `<button class="chip sm on" data-act="clearwf">${esc(state.wfName || "Workflow")} ${ic("x")}</button>` : "";
+  return `<div class="chips">${st.map(([k, n, c]) => `<button class="chip ${state.filter === k ? "on" : ""}" data-act="filter" data-id="${k}">${n}${c ? `<span class="n">${c}</span>` : ""}</button>`).join("")}</div>
+    ${repos.length > 1 ? `<div class="chips">${scoped}<button class="chip sm ${!state.repo && !state.workflow ? "on" : ""}" data-act="repo" data-id="0">All repos</button>${repos.map((r) =>
+      `<button class="chip sm ${state.repo === r.id ? "on" : ""}" data-act="repo" data-id="${r.id}">${esc(r.full_name.split("/")[1])}</button>`).join("")}</div>` : scoped ? `<div class="chips">${scoped}</div>` : ""}`;
+}
+function runItem(r) {
+  const k = kind(r), d = k === "active" ? dur(r.started_at || r.created_at, new Date()) : dur(r.started_at || r.created_at, r.updated_at);
+  const title = r.title && r.title !== r.workflow && r.title !== r.name ? r.title : "";
+  return `<a class="card row" href="#run/${r.id}">${sicon(k)}<div class="grow"><div class="t1">${esc(r.workflow || r.name)}${r.attempt > 1 ? ` <span class="pill">#${r.attempt}</span>` : ""}</div>
+    ${title ? `<div class="t2">${esc(title)}</div>` : ""}<div class="t3">${esc(r.repo.split("/")[1])} · ${esc(r.branch || "–")} · ${esc(evLabel(r.event))}</div></div>
+    <div class="right"><div class="a">${hm(r.created_at)}</div><div class="b">${k === "active" ? "running " : ""}${esc(d)}</div></div></a>`;
+}
+function renderList() {
+  const el = $("#list"); if (!el) return;
+  if (!state.list.length) {
+    const none = !(state.summary && state.summary.repos && state.summary.repos.length);
+    el.innerHTML = none ? empty("box", "No repositories yet", "Install the GitHub App on your repos, then open Status and tap Sync now.")
+      : empty("runs", "No runs match", "Try another filter.", '<div class="btns"><button class="btn" data-act="reset">Clear filters</button></div>');
+    return;
+  }
+  let out = "", last = "";
+  for (const r of state.list) {
+    const key = dayKey(r.created_at);
+    if (key !== last) { out += `<div class="day"><span>${esc(dayLabel(key))}</span></div>`; last = key; }
+    out += runItem(r);
+  }
+  el.innerHTML = out;
+}
+async function loadMore() {
+  if (state.loading || state.done || state.mounted !== "runs") return;
+  state.loading = true;
+  try {
+    const more = await api("/runs?" + query(state.list.length));
+    state.list = state.list.concat(more); state.done = more.length < 30; renderList();
+    requestAnimationFrame(() => { const s = $("#sentinel"); if (s && !state.done && s.getBoundingClientRect().top < innerHeight + 600) loadMore(); });
+  } catch (e) { toast(e.message); } finally { state.loading = false; }
+}
+async function reloadRuns() {
+  const my = ++state.seq;
+  $("#list").innerHTML = skeleton(4); $("#chipwrap").innerHTML = chipsHTML(state.summary || {});
+  const list = await api("/runs?" + query(0));
+  if (my !== state.seq) return;
+  state.list = list; state.done = list.length < 30; renderList();
+  $("#chipwrap").innerHTML = chipsHTML(state.summary || {});
+}
+async function showRuns(fresh) {
+  const my = ++state.seq;
+  if (fresh) {
+    view.innerHTML = `<div id="sumwrap"></div><div id="chipwrap"></div><div id="list">${skeleton(6)}</div><div id="sentinel" class="more"></div>`;
+    state.mounted = "runs"; scrollTo(0, 0);
+    if (state.io) state.io.disconnect();
+    state.io = new IntersectionObserver((e) => e[0].isIntersecting && loadMore(), { rootMargin: "600px" });
+    state.io.observe($("#sentinel"));
+  }
+  const [s, list] = await Promise.all([api("/summary"), api("/runs?" + query(0))]);
+  if (my !== state.seq) return;
+  state.summary = s; state.tz = s.tz; state.list = list; state.done = list.length < 30; state.fetchedAt = Date.now();
+  $("#sumwrap").innerHTML = sumHTML(s); $("#chipwrap").innerHTML = chipsHTML(s); renderList(); updateSub();
 }
 
-/* ---------- Run detail ---------- */
+/* ---------- workflows ---------- */
+const strip = (w, cls = "") => `<div class="strip ${cls}">${[...w.history].reverse().map((h) => `<i class="${kind(h)}" title="${esc(label(h))} · ${esc(ago(h.created_at))}"></i>`).join("") || '<i class="none"></i>'.repeat(6)}</div>`;
+function wfCard(w) {
+  const last = w.history[0], k = last ? kind(last) : "none", file = wfFile(w) || w.path.split("/").pop();
+  return `<div class="card row" data-act="wf" data-id="${w.id}" role="button" tabindex="0">${sicon(k)}
+    <div class="grow"><div class="t1">${esc(w.name)}${w.state !== "active" ? ' <span class="pill">off</span>' : ""}</div>
+    <div class="t3">${esc(file)} · ${last ? esc(ago(last.created_at)) : "no runs yet"}</div>${strip(w)}</div>
+    <a class="bolt" href="${esc(triggerUrl(w))}" target="_blank" rel="noopener" aria-label="Trigger ${esc(w.name)} on GitHub">${ic("bolt")}</a></div>`;
+}
+async function showWorkflows(fresh) {
+  const my = ++state.seq;
+  if (fresh) { view.innerHTML = skeleton(5); state.mounted = "workflows"; scrollTo(0, 0); }
+  const list = await api("/workflows");
+  if (my !== state.seq) return;
+  state.wf = list; state.fetchedAt = Date.now();
+  if (!list.length) { view.innerHTML = empty("flows", "No workflows yet", "Workflows from repos the GitHub App can see will appear here."); updateSub(); return; }
+  let out = "", cur = "";
+  for (const w of list) {
+    if (w.repo !== cur) { cur = w.repo; const n = list.filter((x) => x.repo === cur).length; out += `<div class="rg"><span>${esc(cur)}</span><span>${n} workflow${n > 1 ? "s" : ""}</span></div>`; }
+    out += wfCard(w);
+  }
+  view.innerHTML = out; updateSub();
+}
+async function wfSheet(id) {
+  if (!state.wf.length) { try { state.wf = await api("/workflows"); } catch { /* handled below */ } }
+  const w = state.wf.find((x) => x.id === id);
+  if (!w) { openSheet(`<div class="grab"></div>${empty("alert", "Workflow not found", "It may have been removed.")}`); return; }
+  const last = w.history[0], k = last ? kind(last) : "none", file = wfFile(w);
+  openSheet(`<div class="grab"></div><div class="head">${sicon(k, "lg")}<div class="grow"><h2>${esc(w.name)}</h2><p>${esc(w.repo)}</p></div></div>
+    <h3>Last ${w.history.length} runs</h3>${strip(w, "lg")}
+    <div class="facts"><div class="fact"><small>Last run</small><b>${last ? esc(ago(last.created_at)) : "never"}</b></div>
+      <div class="fact"><small>Result</small><b>${last ? esc(label(last)) : "–"}</b></div>
+      <div class="fact"><small>File</small><b>${esc(file || w.path)}</b></div><div class="fact"><small>Branch</small><b>${esc(w.default_branch)}</b></div></div>
+    <div class="btns"><a class="btn pri" href="${esc(triggerUrl(w))}" target="_blank" rel="noopener">${ic("bolt")} Trigger on GitHub</a>
+      <button class="btn" data-act="wfruns" data-id="${w.id}" data-name="${esc(w.name)}">${ic("runs")} See its runs here</button>
+      ${file ? `<a class="btn" href="https://github.com/${esc(w.repo)}/blob/${encodeURIComponent(w.default_branch)}/${esc(w.path)}" target="_blank" rel="noopener">${ic("file")} View workflow file</a>` : ""}</div>
+    <div class="hint">Opens GitHub's Run workflow page. The workflow needs a <code>workflow_dispatch</code> trigger.</div>`);
+}
+
+/* ---------- run detail ---------- */
+const jobKind = (j) => (j.status !== "completed" ? "active" : j.conclusion === "success" ? "success" : FAIL.has(j.conclusion) ? "failure" : j.conclusion === "cancelled" ? "cancelled" : "skipped");
+function jobHTML(j) {
+  const k = jobKind(j), step = k === "failure" ? ((j.steps || []).find((s) => FAIL.has(s.conclusion)) || {}).name : "";
+  const d = j.started_at && j.completed_at ? dur(j.started_at, j.completed_at) : "";
+  return `<div class="job" id="job-${j.id}"><button data-act="job" data-id="${j.id}">${sicon(k, "sm")}<div class="grow"><div class="t1">${esc(j.name)}</div>
+    ${step ? `<div class="why">failed at: ${esc(step)}</div>` : `<div class="t3">${esc(k === "active" ? j.status : j.conclusion || "")}${d ? " · " + d : ""}</div>`}</div>${ic("chev", "chev")}</button>
+    <div class="logwrap" id="log-${j.id}"></div></div>`;
+}
 async function runSheet(id) {
-  const box = openSheet(`<div class="empty">Loading…</div>`);
+  state.sheetRun = id;
+  openSheet(`<div class="grab"></div>${skeleton(3)}`);
   try {
     const { run: r, jobs, jobsError } = await api("/runs/" + id);
-    const k = kind(r), live = r.status !== "completed";
-    box.innerHTML = `<div class="grab"></div>
-      <div class="row">${dot(k)}<div class="grow"><h2>${esc(r.title || r.name)}</h2>
-      <div class="m">${esc(r.repo)} · ${esc(r.workflow || "")}</div></div></div>
-      <div style="margin-top:10px">
-      <div class="kv"><span>Result</span><b>${esc(label(r))}</b></div>
-      <div class="kv"><span>Trigger</span><span>${esc(r.event)} · ${esc(r.branch || "")}</span></div>
-      <div class="kv"><span>Started</span><span>${esc(when(Date.parse(r.started_at || r.created_at)))}</span></div>
-      <div class="kv"><span>Duration</span><span>${live ? "running" : esc(dur(r.started_at || r.created_at, r.updated_at))}</span></div>
-      <div class="kv"><span>Attempt</span><span>#${r.attempt}${r.archived_path ? '<span class="pill">archived</span>' : ""}</span></div></div>
-      <div class="btns">
-        ${live ? `<button class="btn bad" data-do="cancel">Cancel</button>` : `<button class="btn" data-do="rerun">Re-run</button>`}
-        ${!live && k !== "success" ? `<button class="btn ghost" data-do="rerun-failed-jobs">Re-run failed</button>` : ""}
-        <a class="btn ghost" style="text-decoration:none;text-align:center" href="${/^https:\/\//.test(r.url) ? esc(r.url) : "#"}" target="_blank" rel="noopener">GitHub ↗</a></div>
-      ${r.archived_path ? `<div class="btns"><button class="btn ghost" data-arch="1">View archived log</button></div>` : ""}
-      <div id="logbox"></div>
-      <h2 style="margin-top:18px">Jobs</h2>
-      ${jobsError ? `<div class="m err wrap">${esc(jobsError)}</div>` : ""}
-      ${jobs.map((j) => `<div class="job"><div class="row">${dot(j.status !== "completed" ? "active" : j.conclusion || "skipped")}
-        <div class="grow"><div class="t">${esc(j.name)}</div><div class="m">${esc(j.status === "completed" ? j.conclusion : j.status)}${j.completed_at ? " · " + dur(j.started_at, j.completed_at) : ""}</div></div>
-        <button class="btn ghost" style="min-height:38px;padding:6px 12px" data-log="${j.id}">Log</button></div></div>`).join("") || (jobsError ? "" : `<div class="m">No job data.</div>`)}`;
-    box.dataset.run = id;
-  } catch (e) { box.innerHTML = `<div class="empty err">${esc(e.message)}</div>`; }
+    if (state.sheetRun !== id) return;
+    const k = kind(r), live = k === "active", started = r.started_at || r.created_at, title = r.title && r.title !== r.workflow && r.title !== r.name ? r.title : "";
+    sec.innerHTML = `<div class="grab"></div><div class="head">${sicon(k, "lg")}<div class="grow"><h2>${esc(r.workflow || r.name)}</h2>${title ? `<p>${esc(title)}</p>` : ""}</div></div>
+      <div class="pills"><span class="pill">${ic(r.private ? "lock" : "repo")}${esc(r.repo)}</span><span class="pill">${ic("branch")}${esc(r.branch || "–")}</span>
+        <span class="pill">${esc(evLabel(r.event))}</span>${r.attempt > 1 ? `<span class="pill">attempt ${r.attempt}</span>` : ""}</div>
+      <div class="facts"><div class="fact"><small>Result</small><b class="${k}" style="color:var(--c)">${esc(label(r))}</b></div>
+        <div class="fact"><small>Duration</small><b>${live ? esc(dur(started, new Date())) + " so far" : esc(dur(started, r.updated_at)) || "–"}</b></div>
+        <div class="fact"><small>Started</small><b>${esc(stamp(started))}</b></div><div class="fact"><small>${live ? "Updated" : "Finished"}</small><b>${esc(stamp(r.updated_at))}</b></div></div>
+      <div class="btns"><a class="btn pri" href="${safeUrl(r.url)}" target="_blank" rel="noopener">${ic("ext")} Open on GitHub</a>
+        ${r.archived_path ? `<button class="btn" data-act="arch" data-id="${id}">${ic("box")} Archived full log</button>` : ""}
+        <button class="btn" data-act="wfruns" data-id="${r.workflow_id}" data-name="${esc(r.workflow || r.name)}">${ic("runs")} All runs of this workflow</button></div>
+      <div class="hint">Re-run or cancel from GitHub.</div><div id="archbox"></div>
+      <h3>Jobs</h3>${jobsError ? `<div class="err" style="margin:0 2px 8px">${esc(jobsError)}</div>` : ""}${jobs.map(jobHTML).join("") || (jobsError ? "" : '<div class="t3">No job details.</div>')}`;
+  } catch (e) { if (state.sheetRun === id) sec.innerHTML = `<div class="grab"></div>${empty("alert", "Couldn't load this run", e.message)}`; }
 }
-async function showLog(url) {
-  const lb = $("#logbox");
-  lb.innerHTML = `<pre>Loading…</pre>`;
-  try {
-    const res = await fetch(url);
-    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "Log not available");
-    let t = await res.text();
-    const cut = t.length > 200000;
-    if (cut) t = "… (earlier output hidden)\n" + t.slice(-200000);
-    t = t.replace(/\x1b\[[0-9;]*m/g, "").replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z /gm, "");
-    lb.innerHTML = "<pre></pre>";
-    const pre = lb.firstChild; pre.textContent = t; pre.scrollTop = pre.scrollHeight;
-  } catch (e) { lb.innerHTML = `<pre class="err"></pre>`; lb.firstChild.textContent = e.message; }
+const TS = /^\d{4}-\d\d-\d\dT[\d:.]+Z ?/;
+function renderLog(box, raw, key) {
+  state.logs[key] = raw.replace(/\x1b\[[0-9;]*m/g, "").replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z ?/gm, "");
+  let lines = raw.replace(/\x1b\[[0-9;]*m/g, "").split("\n");
+  const hidden = Math.max(0, lines.length - 4000); if (hidden) lines = lines.slice(-4000);
+  const frag = document.createDocumentFragment();
+  const add = (cls, text) => { const s = document.createElement("span"); s.className = "ln " + cls; s.textContent = text || " "; frag.append(s); };
+  if (hidden) add("n", `… ${hidden} earlier lines hidden (Copy has the full text)`);
+  for (let l of lines) {
+    l = l.replace(TS, "");
+    if (l.startsWith("##[endgroup]")) continue;
+    if (l.startsWith("##[error]")) add("e", l.slice(9));
+    else if (l.startsWith("##[warning]")) add("w", l.slice(11));
+    else if (l.startsWith("##[group]")) add("g", l.slice(9));
+    else if (l.startsWith("=====")) add("g", l);
+    else add("", l.replace(/^##\[command\]/, "$ "));
+  }
+  box.innerHTML = `<div class="tools"><button class="tool" data-act="jumperr">${ic("alert")} Errors</button><button class="tool" data-act="copylog" data-id="${key}">${ic("copy")} Copy</button>
+    <button class="tool" data-act="logtop">${ic("up")} Top</button><button class="tool" data-act="logend">${ic("down")} End</button></div><div class="log"></div>`;
+  const log = $(".log", box); log.append(frag);
+  const first = $(".ln.e", log); log.scrollTop = first ? Math.max(0, first.offsetTop - 60) : log.scrollHeight;
 }
-
-/* ---------- Workflows ---------- */
-async function workflows() {
-  setTab("workflows", "Workflows");
-  const list = await api("/workflows");
-  view.innerHTML = list.length ? list.map((w) => {
-    const k = w.last_status && w.last_status !== "completed" ? "active" : w.last_conclusion || "skipped";
-    return `<button class="card" data-wf="${w.id}"><div class="row">${dot(w.last_at ? k : "skipped")}
-      <div class="grow"><div class="t">${esc(w.name)}${w.state !== "active" ? '<span class="pill">off</span>' : ""}</div>
-      <div class="m">${esc(w.repo)}</div></div><div class="m">${w.last_at ? ago(w.last_at) : "no runs"}</div></div></button>`;
-  }).join("") : empty("No workflows yet.");
-  window.WF = list;
+async function toggleJob(id) {
+  const el = $("#job-" + id), box = $("#log-" + id);
+  el.classList.toggle("open");
+  if (!el.classList.contains("open") || box.dataset.loaded) return;
+  box.dataset.loaded = "1"; box.innerHTML = '<div class="t3">Loading log…</div>';
+  try { renderLog(box, await fetchText(`/api/runs/${state.sheetRun}/jobs/${id}/logs`), "j" + id); }
+  catch (e) { box.dataset.loaded = ""; box.innerHTML = `<div class="err">${esc(e.message)}</div><div class="t3" style="margin-top:4px">GitHub keeps logs for a limited time, and running jobs have none yet.</div>`; }
 }
-function wfSheet(id) {
-  const w = window.WF.find((x) => x.id === id);
-  const box = openSheet(`<div class="grab"></div><h2>${esc(w.name)}</h2><div class="m">${esc(w.repo)} · ${esc(w.path)}</div>
-    <label>Branch</label><input id="ref" value="${esc(w.default_branch)}" autocapitalize="off" autocomplete="off">
-    <label>Inputs (JSON, optional)</label><textarea id="inputs" rows="3" placeholder='{"env":"prod"}' autocapitalize="off" spellcheck="false"></textarea>
-    <div class="btns"><button class="btn" id="go">Run now</button>
-    <button class="btn ghost" id="sched">Schedule…</button>
-    <button class="btn ghost" id="hist">History</button></div>
-    <div class="m wrap" style="margin-top:12px">Manual runs need <code>workflow_dispatch:</code> in the workflow file.</div>`);
-  const parse = () => { const t = $("#inputs").value.trim(); if (!t) return {}; try { return JSON.parse(t); } catch { throw new Error("Inputs must be valid JSON"); } };
-  $("#go").onclick = (e) => act(e.target, async () => { await api(`/workflows/${id}/run`, { method: "POST", body: { ref: $("#ref").value, inputs: parse() } }); closeSheet(); location.hash = "#runs"; }, "Started. It shows up in a few seconds.");
-  $("#hist").onclick = () => { state.workflow = id; state.repo = 0; closeSheet(); location.hash = "#runs"; route(); };
-  $("#sched").onclick = () => schedForm(w, $("#ref").value, $("#inputs").value);
+async function copyText(t) {
+  try { await navigator.clipboard.writeText(t); } catch {
+    const a = document.createElement("textarea"); a.value = t; a.style.cssText = "position:fixed;opacity:0"; document.body.append(a); a.select(); document.execCommand("copy"); a.remove();
+  }
+  toast("Copied");
 }
 
-/* ---------- Schedules ---------- */
-async function schedules() {
-  setTab("schedules", "Schedules");
-  const [list, sum] = await Promise.all([api("/schedules"), api("/summary")]);
-  state.tz = sum.tz;
-  view.innerHTML = (list.length ? list.map((s) => `
-    <button class="card" data-sc="${s.id}"><div class="row">${dot(s.last_error ? "failure" : s.enabled ? "success" : "skipped")}
-      <div class="grow"><div class="t">${esc(s.workflow)}${s.enabled ? "" : '<span class="pill">paused</span>'}</div>
-      <div class="m">${esc(s.repo)} · ${esc(s.ref)}</div>
-      <div class="m"><code>${esc(s.cron)}</code> · next ${s.enabled ? esc(when(s.next_run)) : "–"}</div>
-      ${s.last_error ? `<div class="m err wrap">${esc(s.last_error)}</div>` : ""}</div></div></button>`).join("")
-    : empty("No schedules yet.<br>Open a workflow and tap Schedule.")) +
-    `<div class="m" style="text-align:center">Times shown in your timezone (UTC${state.tz >= 0 ? "+" : "-"}${Math.floor(Math.abs(state.tz) / 60)}:${String(Math.abs(state.tz) % 60).padStart(2, "0")})</div>`;
-  window.SC = list;
-}
-function schedSheet(id) {
-  const s = window.SC.find((x) => x.id === id);
-  openSheet(`<div class="grab"></div><h2>${esc(s.workflow)}</h2><div class="m">${esc(s.repo)} · <code>${esc(s.cron)}</code></div>
-    <div class="btns"><button class="btn" id="tg">${s.enabled ? "Pause" : "Resume"}</button>
-    <button class="btn ghost" id="now">Run now</button><button class="btn bad" id="rm">Delete</button></div>`);
-  $("#tg").onclick = (e) => act(e.target, async () => { await api("/schedules/" + id, { method: "PATCH", body: { enabled: !s.enabled } }); closeSheet(); route(); });
-  $("#now").onclick = (e) => act(e.target, () => api(`/workflows/${s.workflow_id}/run`, { method: "POST", body: { ref: s.ref, inputs: JSON.parse(s.inputs) } }), "Started");
-  $("#rm").onclick = (e) => { if (confirm("Delete this schedule?")) act(e.target, async () => { await api("/schedules/" + id, { method: "DELETE" }); closeSheet(); route(); }); };
-}
-const PRESETS = [["Every 15 min", "*/15 * * * *"], ["Hourly", "0 * * * *"], ["Daily 9:00", "0 9 * * *"], ["Weekdays 9:00", "0 9 * * 1-5"], ["Weekly Mon", "0 9 * * 1"]];
-function schedForm(w, ref, inputs) {
-  openSheet(`<div class="grab"></div><h2>Schedule ${esc(w.name)}</h2><div class="m">${esc(w.repo)}</div>
-    <label>Repeat</label><div class="chips" style="flex-wrap:wrap">${PRESETS.map(([n, c]) => `<button class="chip" data-cron="${c}">${n}</button>`).join("")}</div>
-    <input id="cron" placeholder="min hour day month weekday" value="0 9 * * *" autocapitalize="off" autocomplete="off" spellcheck="false">
-    <div class="m wrap" style="margin-top:6px">e.g. <code>30 18 * * 1-5</code> is 18:30 on weekdays. Your timezone.</div>
-    <div class="btns"><button class="btn" id="save">Save schedule</button></div>`);
-  $("#save").onclick = (e) => act(e.target, async () => {
-    let parsed = {}; try { parsed = inputs.trim() ? JSON.parse(inputs) : {}; } catch { throw new Error("Inputs must be valid JSON"); }
-    await api("/schedules", { method: "POST", body: { workflow_id: w.id, cron: $("#cron").value, ref, inputs: parsed } });
-    closeSheet(); location.hash = "#schedules"; route();
-  }, "Schedule saved");
-}
-
-/* ---------- Status ---------- */
-async function status() {
-  setTab("status", "Status");
+/* ---------- status ---------- */
+async function showStatus(fresh) {
+  const my = ++state.seq;
+  if (fresh) { view.innerHTML = skeleton(4); state.mounted = "status"; scrollTo(0, 0); }
   const s = await api("/summary");
-  view.innerHTML = `<div class="card"><h2>Repositories <span class="pill">${s.repos.length}</span></h2>
-      ${s.repos.map((r) => `<div class="kv"><span class="t" style="max-width:70%">${esc(r.full_name)}</span><span class="m">${r.private ? "private" : "public"}${r.backfill_page ? " · syncing" : ""}</span></div>`).join("") || `<div class="m">None yet. Install the GitHub App on your repos, then Sync.</div>`}
-      <div class="btns"><button class="btn" id="sync">Sync now</button></div><div class="m" id="syncmsg" style="margin-top:8px"></div></div>
-    <div class="card"><h2>Setup</h2>
-      <div class="kv"><span>Failure alerts</span><span>${s.alerts ? "on" : "off"}</span></div>
-      <div class="kv"><span>Log archive</span><span>${s.archive ? "on" : "off"}</span></div></div>
-    <button class="btn ghost" id="out" style="width:100%">Sign out</button>`;
-  $("#sync").onclick = (e) => act(e.target, async () => {
-    const msg = $("#syncmsg"); let since = 0, n = 0;
-    for (;;) {
-      const r = await api("/sync", { method: "POST", body: { since } });
-      since = r.since; n++;
-      msg.textContent = r.remaining ? `Syncing… ${r.repo || ""} (${r.remaining} left)` : "Done";
-      if (!r.remaining || n > 60) break;
-    }
-    route();
-  });
-  $("#out").onclick = async () => { await fetch("/auth/logout", { method: "POST" }); location.href = "/auth/login"; };
+  if (my !== state.seq) return;
+  state.summary = s; state.tz = s.tz; state.fetchedAt = Date.now();
+  const row = (name, color, text) => `<div class="kv"><span>${name}</span><span class="v ${color}"><i class="dot"></i>${text}</span></div>`;
+  const wh = s.webhookLast, pl = s.pollLast, plOk = pl && Date.now() - pl < 3 * 60e3;
+  view.innerHTML = `<section class="card"><h2>Live updates</h2>
+      ${row("Webhooks", wh ? "success" : "failure", wh ? "last " + esc(ago(wh)) : "never received")}
+      ${row("Polling", plOk ? "success" : "active", pl ? "checked " + esc(ago(pl)) : "not yet")}
+      ${wh ? "" : `<div class="help"><b>No webhook has arrived.</b> The dashboard still updates by polling, but webhooks make it instant. In your GitHub App open
+        <b>Advanced → Recent deliveries</b>: a red 401 means the webhook secret differs from the Worker's, and an empty list means the webhook URL is wrong or the
+        <b>Workflow run</b> event isn't ticked.</div>`}</section>
+    <section class="card"><h2>Repositories · ${s.repos.length}</h2>${s.repos.map((r) => `<div class="kv"><span class="grow t1">${esc(r.full_name.split("/")[1])}</span>
+      <span class="v" style="font-weight:500;color:var(--faint)">${r.backfill_page ? "importing · " : ""}${r.wf} wf · ${r.last_run ? esc(ago(r.last_run)) : "no runs"}${r.private ? " · " + ic("lock") : ""}</span></div>`).join("") || '<div class="t3">None yet. Install the GitHub App, then tap Sync now.</div>'}</section>
+    <section class="card"><h2>Setup</h2>${row("Failure alerts", s.alerts ? "success" : "none", s.alerts ? "on" : "off")}${row("Log archive", s.archive ? "success" : "none", s.archive ? "on" : "off")}</section>
+    <div class="btns"><button class="btn pri" data-act="sync">${ic("refresh")} Sync now</button><button class="btn" data-act="resync">${ic("clock")} Re-import history</button>
+      <button class="btn bad" data-act="signout">${ic("out")} Sign out</button></div>
+    <div class="hint" style="margin-top:18px">Font: Noto Sans Mono (SIL OFL)</div>`;
+  updateSub();
 }
 
-/* ---------- Sheet + routing ---------- */
-function openSheet(html) { const s = sheet.querySelector("section"); s.innerHTML = html; sheet.hidden = false; document.body.style.overflow = "hidden"; return s; }
-function closeSheet() { sheet.hidden = true; document.body.style.overflow = ""; if (location.hash.startsWith("#run/")) history.replaceState(null, "", "#runs"); }
+/* ---------- sheet ---------- */
+function openSheet(html) {
+  sec.innerHTML = html; sec.scrollTop = 0;
+  if (sheet.hidden) {
+    sheet.hidden = false; document.body.style.overflow = "hidden";
+    requestAnimationFrame(() => requestAnimationFrame(() => sheet.classList.add("open")));
+  }
+}
+function hideSheet() {
+  if (sheet.hidden) return;
+  sheet.classList.remove("open"); document.body.style.overflow = ""; state.sheetRun = 0;
+  setTimeout(() => { if (!sheet.classList.contains("open")) sheet.hidden = true; }, 280);
+}
+function closeSheet() {
+  if (/^#(run|wf)\//.test(location.hash)) {
+    if (state.inApp) history.back(); else { history.replaceState(null, "", "#" + (state.tab || "runs")); hideSheet(); }
+  } else hideSheet();
+}
+let sy = 0, dy = 0, drag = false;
+sec.addEventListener("touchstart", (e) => { if (sec.scrollTop > 0) return; sy = e.touches[0].clientY; dy = 0; drag = true; sec.style.transition = "none"; }, { passive: true });
+sec.addEventListener("touchmove", (e) => { if (!drag) return; dy = e.touches[0].clientY - sy; sec.style.transform = dy > 0 ? `translateY(${dy}px)` : ""; if (dy <= 0) dy = 0; }, { passive: true });
+sec.addEventListener("touchend", () => {
+  if (!drag) return; drag = false; sec.style.transition = "";
+  if (dy > 110) { sec.style.transition = "transform .2s"; sec.style.transform = "translateY(100%)"; closeSheet(); setTimeout(() => { sec.style.transform = ""; sec.style.transition = ""; }, 320); }
+  else sec.style.transform = "";
+});
 
+/* ---------- routing, refresh ---------- */
+async function show(tab) {
+  const fresh = state.mounted !== tab;
+  setTab(tab);
+  if (tab === "runs") await showRuns(fresh); else if (tab === "workflows") await showWorkflows(fresh); else await showStatus(fresh);
+}
 async function route() {
-  const h = location.hash.slice(1) || "runs";
-  $("#refresh").classList.add("spin");
+  const [name, arg] = (location.hash.slice(1) || "runs").split("/");
   try {
-    if (h.startsWith("run/")) { if (!view.innerHTML) await runs(); return runSheet(Number(h.slice(4))); }
-    sheet.hidden = true; document.body.style.overflow = "";
-    await ({ runs, workflows, schedules, status }[h] || runs)();
-  } catch (e) { if (e.message !== "signing in") view.innerHTML = `<div class="empty err">${esc(e.message)}</div>`; }
-  finally { $("#refresh").classList.remove("spin"); }
+    if (name === "run" || name === "wf") { if (!state.mounted) await show("runs"); return name === "run" ? runSheet(Number(arg)) : wfSheet(Number(arg)); }
+    hideSheet();
+    await show(["runs", "workflows", "status"].includes(name) ? name : "runs");
+  } catch (e) {
+    if (e.message !== "signing in") view.innerHTML = empty("alert", "Couldn't load", e.message, '<div class="btns"><button class="btn" data-act="retry">Try again</button></div>');
+  }
+}
+/** Ask GitHub for new runs right now, then reload what's on screen. */
+async function refreshNow(opts = {}) {
+  if (state.busy) return; state.busy = true;
+  const b = $("#refresh"); b.classList.add("spin");
+  try {
+    const [r] = await Promise.all([api("/refresh", { method: "POST", body: { full: !!opts.full } }), sleep(650)]);
+    await route();
+    if (!opts.quiet) toast(r.changed ? `${r.changed} repo${r.changed > 1 ? "s" : ""} had new activity` : "Already up to date");
+  } catch (e) { if (e.message !== "signing in" && !opts.quiet) toast(e.message); }
+  finally { state.busy = false; b.classList.remove("spin"); }
 }
 
 document.addEventListener("click", (e) => {
-  const t = e.target.closest("button,a,.scrim"); if (!t) return;
-  const d = t.dataset;
-  if (t.classList.contains("scrim")) return closeSheet();
-  if (d.f) { state.filter = d.f; route(); }
-  else if ("clear" in d) { state.repo = state.workflow = 0; route(); }
-  else if (d.more) { t.disabled = true; runs(Number(d.more)).catch((x) => toast(x.message)); }
-  else if (d.wf) wfSheet(Number(d.wf));
-  else if (d.sc) schedSheet(Number(d.sc));
-  else if (d.cron) { $("#cron").value = d.cron; document.querySelectorAll("[data-cron]").forEach((c) => c.classList.toggle("on", c === t)); }
-  else if (d.log) { const run = sheet.querySelector("section").dataset.run; showLog(`/api/runs/${run}/jobs/${d.log}/logs`); }
-  else if (d.arch) showLog(`/api/runs/${sheet.querySelector("section").dataset.run}/archive`);
-  else if (d.do) act(t, async () => { await api(`/runs/${sheet.querySelector("section").dataset.run}/${d.do}`, { method: "POST" }); closeSheet(); }, d.do === "cancel" ? "Cancel requested" : "Started. Refresh in a few seconds.");
+  const a = e.target.closest("a[href]");
+  if (a && !a.dataset.act) return; // real links (tabs, run rows, GitHub) just navigate
+  const t = e.target.closest("[data-act]"); if (!t) return;
+  const { act, id } = t.dataset;
+  if (act === "close") closeSheet();
+  else if (act === "filter") { state.filter = id; reloadRuns(); }
+  else if (act === "repo") { state.repo = Number(id); state.workflow = 0; reloadRuns(); }
+  else if (act === "clearwf") { state.workflow = 0; reloadRuns(); }
+  else if (act === "reset") { state.filter = "all"; state.repo = 0; state.workflow = 0; reloadRuns(); }
+  else if (act === "wf") location.hash = "#wf/" + id;
+  else if (act === "wfruns") { state.workflow = Number(id); state.wfName = t.dataset.name || ""; state.repo = 0; state.filter = "all"; state.mounted = ""; hideSheet(); location.hash = "#runs"; }
+  else if (act === "job") toggleJob(id);
+  else if (act === "arch") {
+    const box = $("#archbox"); box.innerHTML = '<div class="t3" style="margin-top:12px">Loading archived log…</div>';
+    fetchText(`/api/runs/${id}/archive`).then((txt) => { box.innerHTML = '<h3>Archived log</h3><div id="archlog"></div>'; renderLog($("#archlog"), txt, "a" + id); })
+      .catch((x) => { box.innerHTML = `<div class="err" style="margin-top:12px">${esc(x.message)}</div>`; });
+  } else if (act === "jumperr") {
+    const log = $(".log", t.closest(".logwrap")), errs = $$(".ln.e", log);
+    if (!errs.length) return toast("No errors in this log");
+    const i = ((Number(log.dataset.ei) || 0) + (log.dataset.ei === undefined ? 0 : 1)) % errs.length; log.dataset.ei = i;
+    log.scrollTop = Math.max(0, errs[i].offsetTop - 60); errs[i].classList.add("flash"); setTimeout(() => errs[i].classList.remove("flash"), 900);
+  } else if (act === "logtop") $(".log", t.closest(".logwrap")).scrollTop = 0;
+  else if (act === "logend") { const l = $(".log", t.closest(".logwrap")); l.scrollTop = l.scrollHeight; }
+  else if (act === "copylog") copyText(state.logs[id] || "");
+  else if (act === "sync") refreshNow({ full: true });
+  else if (act === "resync") { if (confirm("Re-import run history for every repo? It happens in the background over a few minutes.")) api("/resync", { method: "POST" }).then(() => { toast("Re-importing history…"); route(); }).catch((x) => toast(x.message)); }
+  else if (act === "signout") fetch("/auth/logout", { method: "POST" }).then(() => { location.href = "/auth/login"; });
+  else if (act === "retry") route();
 });
-$("#refresh").onclick = route;
-window.addEventListener("hashchange", route);
-document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !sheet.hidden) closeSheet(); });
-route();
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !sheet.hidden) closeSheet();
+  if ((e.key === "Enter" || e.key === " ") && e.target.matches && e.target.matches("[role=button]")) { e.preventDefault(); e.target.click(); }
+});
+$("#refresh").addEventListener("click", () => refreshNow());
+window.addEventListener("hashchange", () => { state.inApp = true; route(); });
 
+// Keep things fresh: quiet reload every 45s while you're looking at the top of the page,
+// and a real "check GitHub" whenever the app comes back to the foreground after a while.
+setInterval(() => { if (!document.hidden && sheet.hidden && scrollY < 60 && !state.busy) route(); }, 45000);
+setInterval(updateSub, 15000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden && Date.now() - state.fetchedAt > 60000) refreshNow({ quiet: true }); });
+
+route().then(() => refreshNow({ quiet: true }));
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});

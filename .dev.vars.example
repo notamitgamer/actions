@@ -7,3 +7,5 @@ GITHUB_CLIENT_ID=x
 GITHUB_CLIENT_SECRET=x
 GITHUB_WEBHOOK_SECRET=hook
 ARCHIVE_TOKEN=arch-token
+# Local testing only: point at scripts/mock-github.mjs instead of the real GitHub
+# GITHUB_API_URL=http://localhost:9999

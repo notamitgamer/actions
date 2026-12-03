@@ -1,14 +1,14 @@
-import { nextRun } from "./cron.ts";
 import { Env, HttpError } from "./env.ts";
-import { ghOk, installationToken } from "./github.ts";
-import { dispatch } from "./schedule.ts";
-import { syncRepos, syncStep } from "./sync.ts";
+import { apiBase, ghOk, installationToken } from "./github.ts";
+import { poll, resync, syncRepos } from "./sync.ts";
 
 export const json = (data: unknown, status = 200) =>
   Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
 
 const RUN_SELECT = `SELECT runs.*, repos.full_name AS repo, repos.private, workflows.name AS workflow
   FROM runs JOIN repos ON repos.id = runs.repo_id LEFT JOIN workflows ON workflows.id = runs.workflow_id`;
+
+const FAILED = "('failure','timed_out','startup_failure')";
 
 type RunRow = { id: number; attempt: number; repo: string; installation_id: number; archived_path: string | null };
 
@@ -24,22 +24,6 @@ async function findRun(env: Env, id: number): Promise<RunRow> {
 const text = (body: BodyInit | null) =>
   new Response(body, { headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
 
-function scheduleInput(body: Record<string, unknown>, env: Env) {
-  const cron = String(body.cron ?? "").trim();
-  const ref = String(body.ref ?? "").trim();
-  const inputs = body.inputs ?? {};
-  if (!ref) throw new HttpError(400, "Branch is required");
-  if (typeof inputs !== "object" || Array.isArray(inputs)) throw new HttpError(400, "Inputs must be a JSON object");
-  let next: number | null;
-  try {
-    next = nextRun(cron, Date.now(), Number(env.TZ_OFFSET_MINUTES));
-  } catch (e) {
-    throw new HttpError(400, (e as Error).message);
-  }
-  if (!next) throw new HttpError(400, "That schedule never runs");
-  return { cron, ref, inputs: JSON.stringify(inputs), next };
-}
-
 export async function api(req: Request, env: Env, url: URL): Promise<Response> {
   const path = url.pathname.slice(4);
   const method = req.method;
@@ -50,51 +34,72 @@ export async function api(req: Request, env: Env, url: URL): Promise<Response> {
     const where: string[] = [];
     const args: (string | number)[] = [];
     const status = url.searchParams.get("status");
-    if (status === "failure") where.push("runs.conclusion IN ('failure','timed_out','startup_failure')");
+    if (status === "failure") where.push(`runs.conclusion IN ${FAILED}`);
     else if (status === "success") where.push("runs.conclusion = 'success'");
     else if (status === "active") where.push("runs.status != 'completed'");
     for (const [param, column] of [["repo", "runs.repo_id"], ["workflow", "runs.workflow_id"]]) {
       const v = Number(url.searchParams.get(param));
       if (v) { where.push(`${column} = ?`); args.push(v); }
     }
-    const offset = Math.max(0, Number(url.searchParams.get("offset")) || 0);
+    const offset = Math.max(0, Math.floor(Number(url.searchParams.get("offset")) || 0));
     const rows = await env.DB.prepare(
-      `${RUN_SELECT} ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY runs.created_at DESC LIMIT 30 OFFSET ${Math.floor(offset)}`,
+      `${RUN_SELECT} ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY runs.created_at DESC LIMIT 30 OFFSET ${offset}`,
     ).bind(...args).all();
     return json(rows.results);
   }
 
   if (path === "/summary" && method === "GET") {
-    const since = new Date(Date.now() - 7 * 86_400_000).toISOString();
-    const [counts, repos] = await env.DB.batch([
+    const off = Number(env.TZ_OFFSET_MINUTES) || 0;
+    // Start of the local day six days ago, so the chart shows seven whole days ending today.
+    const local = new Date(Date.now() + off * 60_000);
+    local.setUTCHours(0, 0, 0, 0);
+    const since = new Date(local.getTime() - 6 * 86_400_000 - off * 60_000).toISOString();
+    const shift = `${off >= 0 ? "+" : "-"}${Math.abs(off)} minutes`;
+    const [week, days, repos, kv] = await env.DB.batch([
       env.DB.prepare(
-        `SELECT COUNT(*) AS total, SUM(conclusion = 'success') AS success,
-           SUM(conclusion IN ('failure','timed_out','startup_failure')) AS failure,
-           SUM(status != 'completed') AS active FROM runs WHERE created_at > ?`,
+        `SELECT COUNT(*) AS total, SUM(conclusion = 'success') AS success, SUM(conclusion IN ${FAILED}) AS failure,
+           SUM(status != 'completed') AS active FROM runs WHERE created_at >= ?`,
       ).bind(since),
-      env.DB.prepare("SELECT id, full_name, private, backfill_page FROM repos ORDER BY full_name"),
+      env.DB.prepare(
+        `SELECT date(created_at, ?) AS d, COUNT(*) AS n, SUM(conclusion = 'success') AS ok,
+           SUM(conclusion IN ${FAILED}) AS bad, SUM(status != 'completed') AS live
+         FROM runs WHERE created_at >= ? GROUP BY d ORDER BY d`,
+      ).bind(shift, since),
+      env.DB.prepare(
+        `SELECT r.id, r.full_name, r.private, r.backfill_page,
+           (SELECT COUNT(*) FROM workflows w WHERE w.repo_id = r.id) AS wf,
+           (SELECT MAX(created_at) FROM runs WHERE repo_id = r.id) AS last_run
+         FROM repos r ORDER BY r.full_name`,
+      ),
+      env.DB.prepare("SELECT k, v FROM kv WHERE k IN ('webhook:last', 'poll:last')"),
     ]);
-    return json({ week: counts.results[0], repos: repos.results, alerts: !!env.DISCORD_WEBHOOK_URL, archive: env.HF_BUCKET,
-      tz: Number(env.TZ_OFFSET_MINUTES) });
+    const stamp = Object.fromEntries((kv.results as { k: string; v: string }[]).map((r) => [r.k, Number(r.v)]));
+    return json({
+      week: week.results[0], days: days.results, repos: repos.results,
+      webhookLast: stamp["webhook:last"] ?? null, pollLast: stamp["poll:last"] ?? null,
+      alerts: !!env.DISCORD_WEBHOOK_URL, archive: !!env.HF_BUCKET, tz: off,
+    });
   }
 
   if (path === "/workflows" && method === "GET") {
-    const rows = await env.DB.prepare(
-      `SELECT w.id, w.name, w.path, w.state, r.full_name AS repo, r.default_branch,
-         (SELECT conclusion FROM runs WHERE workflow_id = w.id ORDER BY created_at DESC LIMIT 1) AS last_conclusion,
-         (SELECT status FROM runs WHERE workflow_id = w.id ORDER BY created_at DESC LIMIT 1) AS last_status,
-         (SELECT created_at FROM runs WHERE workflow_id = w.id ORDER BY created_at DESC LIMIT 1) AS last_at
-       FROM workflows w JOIN repos r ON r.id = w.repo_id ORDER BY r.full_name, w.name`,
-    ).all();
-    return json(rows.results);
-  }
-
-  if ((m = /^\/workflows\/(\d+)\/run$/.exec(path)) && method === "POST") {
-    const b = await body();
-    const ref = String(b.ref ?? "").trim();
-    if (!ref) throw new HttpError(400, "Branch is required");
-    await dispatch(env, { workflow_id: Number(m[1]), ref, inputs: JSON.stringify(b.inputs ?? {}) });
-    return json({ ok: true });
+    const [wfs, hist] = await env.DB.batch([
+      env.DB.prepare(
+        `SELECT w.id, w.name, w.path, w.state, r.full_name AS repo, r.default_branch FROM workflows w
+         JOIN repos r ON r.id = w.repo_id ORDER BY r.full_name, w.name`,
+      ),
+      env.DB.prepare(
+        `SELECT workflow_id, id, status, conclusion, created_at FROM (
+           SELECT workflow_id, id, status, conclusion, created_at,
+             ROW_NUMBER() OVER (PARTITION BY workflow_id ORDER BY created_at DESC) AS rn FROM runs
+         ) WHERE rn <= 14 ORDER BY workflow_id, created_at DESC`,
+      ),
+    ]);
+    const byWf = new Map<number, unknown[]>();
+    for (const h of hist.results as { workflow_id: number }[]) {
+      if (!byWf.has(h.workflow_id)) byWf.set(h.workflow_id, []);
+      byWf.get(h.workflow_id)!.push(h);
+    }
+    return json((wfs.results as { id: number }[]).map((w) => ({ ...w, history: byWf.get(w.id) ?? [] })));
   }
 
   if ((m = /^\/runs\/(\d+)$/.exec(path)) && method === "GET") {
@@ -116,7 +121,7 @@ export async function api(req: Request, env: Env, url: URL): Promise<Response> {
     const run = await findRun(env, Number(m[1]));
     const token = await installationToken(env, run.installation_id);
     // GitHub answers with a short-lived signed URL; stream it through without buffering.
-    const res = await fetch(`https://api.github.com/repos/${run.repo}/actions/jobs/${m[2]}/logs`, {
+    const res = await fetch(`${apiBase()}/repos/${run.repo}/actions/jobs/${m[2]}/logs`, {
       redirect: "manual",
       headers: { Authorization: `Bearer ${token}`, "User-Agent": "actions-dashboard" },
     });
@@ -134,58 +139,23 @@ export async function api(req: Request, env: Env, url: URL): Promise<Response> {
       headers: { Authorization: `Bearer ${env.HF_TOKEN}` },
     });
     if (!res.ok || !res.body) throw new HttpError(502, `Archive fetch failed (${res.status})`);
+    // The stored bytes are already gzip; the browser decompresses them, so the Worker spends no CPU on it.
     const out = text(res.body);
     out.headers.set("Content-Encoding", "gzip");
     return out;
   }
 
-  if ((m = /^\/runs\/(\d+)\/(rerun|rerun-failed-jobs|cancel)$/.exec(path)) && method === "POST") {
-    const run = await findRun(env, Number(m[1]));
-    const token = await installationToken(env, run.installation_id);
-    await ghOk(token, `/repos/${run.repo}/actions/runs/${run.id}/${m[2]}`, { method: "POST" });
+  // Look for new runs right now. `full` also re-reads which repos the GitHub App can see.
+  if (path === "/refresh" && method === "POST") {
+    const full = (await body()).full === true;
+    if (full) await syncRepos(env);
+    return json(await poll(env, full ? 8 : 6));
+  }
+
+  if (path === "/resync" && method === "POST") {
+    await syncRepos(env);
+    await resync(env);
     return json({ ok: true });
-  }
-
-  if (path === "/schedules" && method === "GET") {
-    const rows = await env.DB.prepare(
-      `SELECT s.*, w.name AS workflow, r.full_name AS repo FROM schedules s
-       JOIN workflows w ON w.id = s.workflow_id JOIN repos r ON r.id = w.repo_id ORDER BY s.enabled DESC, s.next_run`,
-    ).all();
-    return json(rows.results);
-  }
-
-  if (path === "/schedules" && method === "POST") {
-    const b = await body();
-    const s = scheduleInput(b, env);
-    const wf = await env.DB.prepare("SELECT id FROM workflows WHERE id = ?").bind(Number(b.workflow_id)).first();
-    if (!wf) throw new HttpError(404, "Workflow not found");
-    await env.DB.prepare("INSERT INTO schedules (workflow_id, cron, ref, inputs, next_run) VALUES (?, ?, ?, ?, ?)")
-      .bind(Number(b.workflow_id), s.cron, s.ref, s.inputs, s.next).run();
-    return json({ ok: true });
-  }
-
-  if ((m = /^\/schedules\/(\d+)$/.exec(path))) {
-    const id = Number(m[1]);
-    if (method === "DELETE") {
-      await env.DB.prepare("DELETE FROM schedules WHERE id = ?").bind(id).run();
-      return json({ ok: true });
-    }
-    if (method === "PATCH") {
-      const enabled = !!(await body()).enabled;
-      const row = await env.DB.prepare("SELECT cron FROM schedules WHERE id = ?").bind(id).first<{ cron: string }>();
-      if (!row) throw new HttpError(404, "Schedule not found");
-      // Recompute on resume so a paused job does not fire immediately for a missed slot.
-      await env.DB.prepare("UPDATE schedules SET enabled = ?, next_run = ? WHERE id = ?")
-        .bind(enabled ? 1 : 0, nextRun(row.cron, Date.now(), Number(env.TZ_OFFSET_MINUTES)), id).run();
-      return json({ ok: true });
-    }
-  }
-
-  if (path === "/sync" && method === "POST") {
-    const b = await body();
-    const since = Number(b.since) || Date.now();
-    if (!b.since) await syncRepos(env);
-    return json({ since, ...(await syncStep(env, since)) });
   }
 
   throw new HttpError(404, "Not found");
@@ -205,7 +175,7 @@ export async function archiveApi(req: Request, env: Env, url: URL): Promise<Resp
     const out = [];
     for (const r of rows.results) {
       const token = await installationToken(env, r.installation_id);
-      const res = await fetch(`https://api.github.com/repos/${r.repo}/actions/runs/${r.id}/logs`, {
+      const res = await fetch(`${apiBase()}/repos/${r.repo}/actions/runs/${r.id}/logs`, {
         redirect: "manual",
         headers: { Authorization: `Bearer ${token}`, "User-Agent": "actions-dashboard" },
       });

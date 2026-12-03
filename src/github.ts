@@ -1,7 +1,10 @@
 import { appJwt } from "./crypto.ts";
 import { Env, HttpError } from "./env.ts";
 
-const API = "https://api.github.com";
+let API = "https://api.github.com";
+/** Call once per request/tick. Lets the local mock server stand in for GitHub. */
+export const configure = (env: Env) => { API = env.GITHUB_API_URL || "https://api.github.com"; };
+export const apiBase = () => API;
 
 export async function gh(token: string, path: string, init: RequestInit = {}): Promise<Response> {
   return fetch(API + path, {

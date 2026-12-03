@@ -6,6 +6,7 @@ export interface Env {
   ALLOWED_ORGS: string;
   TZ_OFFSET_MINUTES: string;
   HF_BUCKET: string;
+  GITHUB_API_URL?: string; // test hook: point at a mock GitHub
   // secrets
   SESSION_SECRET: string;
   GITHUB_APP_ID: string;
