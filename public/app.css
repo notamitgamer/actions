@@ -218,3 +218,11 @@ h3{font-size:12px;text-transform:uppercase;letter-spacing:.09em;color:var(--fain
 .ddi[hidden],.ddnone[hidden]{display:none}
 .ddnone{padding:14px;color:var(--faint);text-align:center}
 .ddq::-webkit-search-cancel-button{-webkit-appearance:none;display:none}
+
+/* tab icons: animated Lucide icons, shapes and motion from @animated-color-icons/lucide-wc (ISC, gorkem-bwl), played on tap */
+nav .pp{transform-box:fill-box;transform-origin:center}
+nav a.pop .pp{animation:ppop .5s cubic-bezier(.34,1.56,.64,1) var(--d,0ms) both}
+nav a.pop .pl{animation:ppulse .7s ease-in-out}
+@keyframes ppop{0%{transform:scale(1)}40%{transform:scale(1.15)}100%{transform:scale(1)}}
+@keyframes ppulse{0%,100%{opacity:1}50%{opacity:.3}}
+@media (prefers-reduced-motion:reduce){nav a.pop .pp,nav a.pop .pl{animation:none}}

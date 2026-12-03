@@ -1,5 +1,5 @@
 // Caches only the static app shell so the app opens instantly. API, login and logs always go to the network.
-const CACHE = "shell-v7";
+const CACHE = "shell-v8";
 const SHELL = ["/", "/app.css", "/app.js", "/icon.svg", "/manifest.webmanifest", "/fonts/noto-sans-mono-latin-wght-normal.woff2"];
 
 self.addEventListener("install", (e) => {
