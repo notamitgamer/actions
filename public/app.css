@@ -1,16 +1,18 @@
 @font-face{font-family:"Noto Sans Mono";src:url(/fonts/noto-sans-mono-latin-wght-normal.woff2) format("woff2");font-weight:100 900;font-style:normal;font-display:swap}
 :root{
-  --bg:#0a0c10;--surface:#12161d;--surface2:#181d26;--line:#1f2530;--line2:#2b3342;
-  --text:#e8ebf2;--mute:#8d96a8;--faint:#5f697c;
-  --ok:#34d399;--bad:#f87171;--warn:#fbbf24;--run:#60a5fa;--acc:#22c55e;--accfg:#04130a;
+  /* Ayu Dark colours on true black (AMOLED): surfaces step up from #000 through Ayu's own #0b0e14 */
+  --bg:#000;--surface:#0b0e14;--surface2:#131721;--line:#161a23;--line2:#252b38;
+  --text:#e6e1cf;--mute:#9a9b9a;--faint:#5c6773;
+  --ok:#aad94c;--bad:#f07178;--warn:#ffb454;--run:#59c2ff;--acc:#e6b450;--accfg:#1a1300;
   --shadow:0 12px 32px rgba(0,0,0,.5);
   --font:"Noto Sans Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
   --nav:calc(84px + env(safe-area-inset-bottom));
 }
 @media (prefers-color-scheme:light){:root{
-  --bg:#f4f5f8;--surface:#fff;--surface2:#f6f7fa;--line:#e6e9ef;--line2:#d6dbe4;
-  --text:#12151c;--mute:#586177;--faint:#8b94a6;
-  --ok:#059669;--bad:#dc2626;--warn:#b45309;--run:#2563eb;--acc:#16a34a;--accfg:#fff;
+  /* Ayu Light */
+  --bg:#f3f4f5;--surface:#fcfcfc;--surface2:#f0f1f2;--line:#e6e7e8;--line2:#d5d8db;
+  --text:#4d5258;--mute:#6c7680;--faint:#8a9199;
+  --ok:#6c8f00;--bad:#d9444a;--warn:#c76a00;--run:#2a82c4;--acc:#c77a00;--accfg:#fff;
   --shadow:0 12px 32px rgba(20,25,40,.16)}}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html{background:var(--bg);-webkit-text-size-adjust:100%}
