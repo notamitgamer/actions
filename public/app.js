@@ -477,7 +477,3 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden && Da
 
 route().then(() => refreshNow({ quiet: true }));
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
-$("#tabs").addEventListener("click", (e) => {
-  const a = e.target.closest("a[data-t]"); if (!a) return;
-  a.classList.remove("pop"); void a.offsetWidth; a.classList.add("pop");
-});
