@@ -193,15 +193,6 @@ h3{font-size:12px;text-transform:uppercase;letter-spacing:.09em;color:var(--fain
   padding:11px 16px;border-radius:14px;font-weight:600;font-size:12.5px;opacity:0;pointer-events:none;transition:.22s;z-index:80;text-align:center;box-shadow:var(--shadow)}
 #toast.show{opacity:1;transform:translate(-50%,0)}
 @media (prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
-/* tab icon pop on select */
-nav a .ic{transition:transform .2s}
-nav a.pop .ic{animation:tabpop .45s cubic-bezier(.3,1.5,.5,1)}
-nav a[data-t=workflows].pop .ic{animation-name:tabspin}
-nav a[data-t=status].pop .ic{animation-name:tabbeat}
-@keyframes tabpop{0%{transform:scale(.7) translateX(-3px)}60%{transform:scale(1.2) translateX(2px)}100%{transform:none}}
-@keyframes tabspin{0%{transform:rotate(-70deg) scale(.75)}60%{transform:rotate(12deg) scale(1.15)}100%{transform:none}}
-@keyframes tabbeat{0%{transform:scale(.75)}35%{transform:scale(1.25)}60%{transform:scale(.95)}100%{transform:none}}
-@media (prefers-reduced-motion:reduce){nav a.pop .ic{animation:none}}
 
 /* repo dropdown */
 .chips.pick{overflow:visible;flex-wrap:wrap;position:relative;z-index:25}
