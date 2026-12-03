@@ -21,6 +21,30 @@ async function findRun(env: Env, id: number): Promise<RunRow> {
   return row;
 }
 
+
+type WfRow = { id: number; path: string; repo: string; default_branch: string; installation_id: number };
+async function findWorkflow(env: Env, id: number): Promise<WfRow> {
+  const row = await env.DB.prepare(
+    `SELECT w.id, w.path, r.full_name AS repo, r.default_branch, r.installation_id
+     FROM workflows w JOIN repos r ON r.id = w.repo_id WHERE w.id = ?`,
+  ).bind(id).first<WfRow>();
+  if (!row) throw new HttpError(404, "Workflow not found");
+  return row;
+}
+/** Reads the workflow file and reports whether it can be started from outside, plus its cron schedules. */
+async function workflowInfo(env: Env, w: WfRow) {
+  const crons: string[] = [];
+  if (!w.path.startsWith(".github/workflows/"))
+    return { dispatch: false, crons, reason: "GitHub runs this one itself, so it has no file to edit or start by hand." };
+  const token = await installationToken(env, w.installation_id);
+  const res = await ghOk(token, `/repos/${w.repo}/contents/${w.path.split("/").map(encodeURIComponent).join("/")}?ref=${encodeURIComponent(w.default_branch)}`,
+    { headers: { Accept: "application/vnd.github.raw+json" } });
+  const src = (await res.text()).split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
+  for (const c of src.matchAll(/cron:\s*['"]([^'"]+)['"]/g)) crons.push(c[1]);
+  const dispatch = /^\s*workflow_dispatch\s*:|\bon:\s*workflow_dispatch\b|\[[^\]]*\bworkflow_dispatch\b[^\]]*\]/m.test(src);
+  return { dispatch, crons, reason: dispatch ? "" : "This workflow has no workflow_dispatch trigger, so GitHub won't let anything start it by hand. Add one to its file to enable Run now." };
+}
+
 const text = (body: BodyInit | null) =>
   new Response(body, { headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
 
@@ -100,6 +124,25 @@ export async function api(req: Request, env: Env, url: URL): Promise<Response> {
       byWf.get(h.workflow_id)!.push(h);
     }
     return json((wfs.results as { id: number }[]).map((w) => ({ ...w, history: byWf.get(w.id) ?? [] })));
+  }
+
+  if ((m = /^\/workflows\/(\d+)\/info$/.exec(path)) && method === "GET") {
+    const w = await findWorkflow(env, Number(m[1]));
+    return json({ ...(await workflowInfo(env, w)), ref: w.default_branch });
+  }
+
+  if ((m = /^\/workflows\/(\d+)\/dispatch$/.exec(path)) && method === "POST") {
+    const w = await findWorkflow(env, Number(m[1]));
+    if (!(await workflowInfo(env, w)).dispatch) throw new HttpError(409, "This workflow has no workflow_dispatch trigger");
+    const token = await installationToken(env, w.installation_id);
+    try {
+      await ghOk(token, `/repos/${w.repo}/actions/workflows/${w.id}/dispatches`, { method: "POST", body: JSON.stringify({ ref: w.default_branch }) });
+    } catch (e) {
+      const err = e as HttpError;
+      if (err.status === 403 || err.status === 404) throw new HttpError(502, "GitHub refused. In the GitHub App's settings, set Actions to Read and write, then accept the new permission on the installation.");
+      throw e;
+    }
+    return json({ ok: true, ref: w.default_branch });
   }
 
   if ((m = /^\/runs\/(\d+)$/.exec(path)) && method === "GET") {
