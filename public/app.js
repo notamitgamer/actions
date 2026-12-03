@@ -5,7 +5,7 @@ const view = $("#view"), sheet = $("#sheet"), sec = $("section", sheet);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const ic = (n, cls = "") => `<svg class="ic ${cls}" aria-hidden="true"><use href="#i-${n}"/></svg>`;
 const state = { tz: 330, tab: "", mounted: "", filter: "all", repo: 0, workflow: 0, wfName: "", list: [], done: false, loading: false,
-  summary: null, wf: [], fetchedAt: 0, inApp: false, busy: false, seq: 0, sheetRun: 0, logs: {}, io: null };
+  summary: null, wf: [], fetchedAt: 0, inApp: false, busy: false, seq: 0, sheetRun: 0, wfRepo: "", logs: {}, io: null };
 
 /* ---------- network ---------- */
 async function api(path, opts = {}) {
@@ -198,9 +198,17 @@ async function showWorkflows(fresh) {
   if (my !== state.seq) return;
   state.wf = list; state.fetchedAt = Date.now();
   if (!list.length) { view.innerHTML = empty("flows", "No workflows yet", "Workflows from repos the GitHub App can see will appear here."); updateSub(); return; }
-  let out = "", cur = "";
-  for (const w of list) {
-    if (w.repo !== cur) { cur = w.repo; const n = list.filter((x) => x.repo === cur).length; out += `<div class="rg"><span>${esc(cur)}</span><span>${n} workflow${n > 1 ? "s" : ""}</span></div>`; }
+  renderWf();
+}
+function renderWf() {
+  const list = state.wf, repos = [...new Set(list.map((w) => w.repo))];
+  if (state.wfRepo && !repos.includes(state.wfRepo)) state.wfRepo = "";
+  const shown = state.wfRepo ? list.filter((w) => w.repo === state.wfRepo) : list;
+  const chips = repos.length > 1 ? `<div class="chips"><button class="chip sm ${!state.wfRepo ? "on" : ""}" data-act="wfrepo" data-id="">All repos<span class="n">${list.length}</span></button>${repos.map((r) =>
+    `<button class="chip sm ${state.wfRepo === r ? "on" : ""}" data-act="wfrepo" data-id="${esc(r)}">${esc(r.split("/")[1])}</button>`).join("")}</div>` : "";
+  let out = chips, cur = "";
+  for (const w of shown) {
+    if (w.repo !== cur) { cur = w.repo; const n = shown.filter((x) => x.repo === cur).length; out += `<div class="rg"><span>${esc(cur)}</span><span>${n} workflow${n > 1 ? "s" : ""}</span></div>`; }
     out += wfCard(w);
   }
   view.innerHTML = out; updateSub();
@@ -312,31 +320,46 @@ async function showStatus(fresh) {
 }
 
 /* ---------- sheet ---------- */
+const sheetOpen = () => sheet.classList.contains("open");
+const scrim = $(".scrim", sheet);
 function openSheet(html) {
   sec.innerHTML = html; sec.scrollTop = 0;
-  if (sheet.hidden) {
-    sheet.hidden = false; document.body.style.overflow = "hidden";
-    requestAnimationFrame(() => requestAnimationFrame(() => sheet.classList.add("open")));
-  }
+  if (sheetOpen()) return;
+  sec.style.transform = sec.style.transition = scrim.style.opacity = "";
+  sec.getBoundingClientRect(); // commit the off-screen start position before animating
+  document.body.classList.add("sheet-open");
+  sheet.classList.add("open");
 }
 function hideSheet() {
-  if (sheet.hidden) return;
-  sheet.classList.remove("open"); document.body.style.overflow = ""; state.sheetRun = 0;
-  setTimeout(() => { if (!sheet.classList.contains("open")) sheet.hidden = true; }, 280);
+  if (!sheetOpen()) return;
+  sheet.classList.remove("open"); document.body.classList.remove("sheet-open"); state.sheetRun = 0;
+  sec.style.transform = sec.style.transition = scrim.style.opacity = "";
 }
 function closeSheet() {
   if (/^#(run|wf)\//.test(location.hash)) {
     if (state.inApp) history.back(); else { history.replaceState(null, "", "#" + (state.tab || "runs")); hideSheet(); }
   } else hideSheet();
 }
-let sy = 0, dy = 0, drag = false;
-sec.addEventListener("touchstart", (e) => { if (sec.scrollTop > 0) return; sy = e.touches[0].clientY; dy = 0; drag = true; sec.style.transition = "none"; }, { passive: true });
-sec.addEventListener("touchmove", (e) => { if (!drag) return; dy = e.touches[0].clientY - sy; sec.style.transform = dy > 0 ? `translateY(${dy}px)` : ""; if (dy <= 0) dy = 0; }, { passive: true });
-sec.addEventListener("touchend", () => {
-  if (!drag) return; drag = false; sec.style.transition = "";
-  if (dy > 110) { sec.style.transition = "transform .2s"; sec.style.transform = "translateY(100%)"; closeSheet(); setTimeout(() => { sec.style.transform = ""; sec.style.transition = ""; }, 320); }
-  else sec.style.transform = "";
-});
+/* Drag to dismiss: follows the finger via rAF (transform + scrim only), flick or >30% closes. */
+let g = null, raf = 0;
+const paint = () => { raf = 0; if (!g) return; sec.style.transform = `translate3d(0,${g.dy}px,0)`; scrim.style.opacity = String(Math.max(0, 1 - g.dy / (sec.offsetHeight * 1.1))); };
+sec.addEventListener("touchstart", (e) => { g = { y: e.touches[0].clientY, t: performance.now(), dy: 0, on: false, v: 0, ly: e.touches[0].clientY, lt: performance.now() }; }, { passive: true });
+sec.addEventListener("touchmove", (e) => {
+  if (!g) return;
+  const y = e.touches[0].clientY, now = performance.now(), d = y - g.y;
+  if (!g.on) { if (d > 6 && sec.scrollTop <= 0) { g.on = true; g.y = y; sec.style.transition = "none"; scrim.style.transition = "none"; } else return; }
+  if (e.cancelable) e.preventDefault();
+  g.dy = Math.max(0, y - g.y) ; g.v = (y - g.ly) / Math.max(1, now - g.lt); g.ly = y; g.lt = now;
+  if (!raf) raf = requestAnimationFrame(paint);
+}, { passive: false });
+const endDrag = () => {
+  if (!g) return; const s = g; g = null; if (!s.on) return;
+  cancelAnimationFrame(raf); raf = 0;
+  sec.style.transition = scrim.style.transition = "";
+  if (s.dy > sec.offsetHeight * 0.3 || s.v > 0.6) { sec.style.transform = "translate3d(0,100%,0)"; scrim.style.opacity = "0"; closeSheet(); }
+  else { sec.style.transform = ""; scrim.style.opacity = ""; }
+};
+sec.addEventListener("touchend", endDrag); sec.addEventListener("touchcancel", endDrag);
 
 /* ---------- routing, refresh ---------- */
 async function show(tab) {
@@ -376,6 +399,7 @@ document.addEventListener("click", (e) => {
   else if (act === "repo") { state.repo = Number(id); state.workflow = 0; reloadRuns(); }
   else if (act === "clearwf") { state.workflow = 0; reloadRuns(); }
   else if (act === "reset") { state.filter = "all"; state.repo = 0; state.workflow = 0; reloadRuns(); }
+  else if (act === "wfrepo") { state.wfRepo = id; renderWf(); scrollTo(0, 0); }
   else if (act === "wf") location.hash = "#wf/" + id;
   else if (act === "wfruns") { state.workflow = Number(id); state.wfName = t.dataset.name || ""; state.repo = 0; state.filter = "all"; state.mounted = ""; hideSheet(); location.hash = "#runs"; }
   else if (act === "job") toggleJob(id);
@@ -397,7 +421,7 @@ document.addEventListener("click", (e) => {
   else if (act === "retry") route();
 });
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !sheet.hidden) closeSheet();
+  if (e.key === "Escape" && sheetOpen()) closeSheet();
   if ((e.key === "Enter" || e.key === " ") && e.target.matches && e.target.matches("[role=button]")) { e.preventDefault(); e.target.click(); }
 });
 $("#refresh").addEventListener("click", () => refreshNow());
@@ -405,7 +429,7 @@ window.addEventListener("hashchange", () => { state.inApp = true; route(); });
 
 // Keep things fresh: quiet reload every 45s while you're looking at the top of the page,
 // and a real "check GitHub" whenever the app comes back to the foreground after a while.
-setInterval(() => { if (!document.hidden && sheet.hidden && scrollY < 60 && !state.busy) route(); }, 45000);
+setInterval(() => { if (!document.hidden && !sheetOpen() && scrollY < 60 && !state.busy) route(); }, 45000);
 setInterval(updateSub, 15000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden && Date.now() - state.fetchedAt > 60000) refreshNow({ quiet: true }); });
 
