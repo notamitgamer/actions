@@ -109,8 +109,8 @@ export async function api(req: Request, env: Env, url: URL): Promise<Response> {
   if (path === "/workflows" && method === "GET") {
     const [wfs, hist] = await env.DB.batch([
       env.DB.prepare(
-        `SELECT w.id, w.name, w.path, w.state, r.full_name AS repo, r.default_branch FROM workflows w
-         JOIN repos r ON r.id = w.repo_id ORDER BY r.full_name, w.name`,
+        `SELECT w.id, w.name, w.path, w.state, r.full_name AS repo, r.default_branch, i.dispatch FROM workflows w
+         JOIN repos r ON r.id = w.repo_id LEFT JOIN workflow_info i ON i.workflow_id = w.id ORDER BY r.full_name, w.name`,
       ),
       env.DB.prepare(
         `SELECT workflow_id, id, status, conclusion, created_at FROM (
