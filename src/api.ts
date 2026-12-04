@@ -23,7 +23,7 @@ async function findRun(env: Env, id: number): Promise<RunRow> {
 }
 
 
-type WfRow = { id: number; path: string; repo: string; default_branch: string; installation_id: number };
+export type WfRow = { id: number; path: string; repo: string; default_branch: string; installation_id: number };
 async function findWorkflow(env: Env, id: number): Promise<WfRow> {
   const row = await env.DB.prepare(
     `SELECT w.id, w.path, r.full_name AS repo, r.default_branch, r.installation_id
@@ -33,7 +33,7 @@ async function findWorkflow(env: Env, id: number): Promise<WfRow> {
   return row;
 }
 /** Reads the workflow file and reports whether it can be started from outside, plus its cron schedules. */
-async function workflowInfo(env: Env, w: WfRow) {
+export async function workflowInfo(env: Env, w: WfRow) {
   const crons: string[] = [];
   if (!w.path.startsWith(".github/workflows/"))
     return { dispatch: false, crons, reason: "GitHub runs this one itself, so it has no file to edit or start by hand." };
@@ -125,6 +125,26 @@ export async function api(req: Request, env: Env, url: URL): Promise<Response> {
       byWf.get(h.workflow_id)!.push(h);
     }
     return json((wfs.results as { id: number }[]).map((w) => ({ ...w, history: byWf.get(w.id) ?? [] })));
+  }
+
+  if (path === "/schedules/preview" && method === "GET") {
+    const cron = (url.searchParams.get("cron") || "").trim().replace(/\s+/g, " "), tz = Number(env.TZ_OFFSET_MINUTES || 0);
+    const next: number[] = [];
+    try { let t = Date.now(); for (let i = 0; i < 3; i++) { t = nextRun(cron, t, tz); next.push(t); } } catch (e) { throw new HttpError(400, (e as Error).message); }
+    const f = cron.split(" ");
+    const note = /^\d+$/.test(f[0]) && f.slice(1).every((x) => x === "*") ? `That means minute ${f[0]} of every hour, not every ${f[0]} minute${f[0] === "1" ? "" : "s"}. For that, use */${f[0]} * * * *.` : "";
+    return json({ next, note });
+  }
+
+  if (path === "/schedules/overview" && method === "GET") {
+    const [managed, files] = await Promise.all([
+      env.DB.prepare(`SELECT s.*, w.name AS workflow, r.full_name AS repo FROM schedules s JOIN workflows w ON w.id = s.workflow_id JOIN repos r ON r.id = w.repo_id ORDER BY s.enabled DESC, s.next_run`).all(),
+      env.DB.prepare(`SELECT w.id, w.name, w.path, r.full_name AS repo, i.dispatch, i.crons,
+          (SELECT created_at FROM runs WHERE workflow_id = w.id ORDER BY created_at DESC LIMIT 1) AS last_run
+        FROM workflow_info i JOIN workflows w ON w.id = i.workflow_id JOIN repos r ON r.id = w.repo_id
+        WHERE i.crons <> '[]' AND w.state = 'active' ORDER BY r.full_name, w.name`).all(),
+    ]);
+    return json({ managed: managed.results, files: files.results.map((f) => ({ ...f, crons: JSON.parse(String(f.crons)) })) });
   }
 
   if (path === "/schedules" && method === "GET") {
