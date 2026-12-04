@@ -3,6 +3,7 @@ import { callback, cookie, login, session } from "./auth.ts";
 import { safeEqual } from "./crypto.ts";
 import { Env, HttpError } from "./env.ts";
 import { configure } from "./github.ts";
+import { runDue } from "./schedules.ts";
 import { poll, syncRepos } from "./sync.ts";
 import { webhook } from "./webhook.ts";
 
@@ -43,6 +44,7 @@ export default {
     configure(env);
     // Every 30 minutes: pick up repos added to or removed from the GitHub App.
     if (new Date(controller.scheduledTime).getUTCMinutes() % 30 === 0) await syncRepos(env).catch((e) => console.log("syncRepos", e.message));
+    await runDue(env).catch((e) => console.log("schedules", e.message));
     // Every minute: look for new runs (cheap thanks to ETags).
     await poll(env, 8).catch((e) => console.log("poll", e.message));
   },

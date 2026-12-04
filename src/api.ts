@@ -1,5 +1,6 @@
 import { Env, HttpError } from "./env.ts";
 import { apiBase, ghOk, installationToken } from "./github.ts";
+import { nextRun } from "./cron.ts";
 import { poll, resync, syncRepos } from "./sync.ts";
 
 export const json = (data: unknown, status = 200) =>
@@ -124,6 +125,43 @@ export async function api(req: Request, env: Env, url: URL): Promise<Response> {
       byWf.get(h.workflow_id)!.push(h);
     }
     return json((wfs.results as { id: number }[]).map((w) => ({ ...w, history: byWf.get(w.id) ?? [] })));
+  }
+
+  if (path === "/schedules" && method === "GET") {
+    const wf = Number(url.searchParams.get("workflow") || 0);
+    const rows = await env.DB.prepare(
+      `SELECT s.*, w.name AS workflow, r.full_name AS repo FROM schedules s JOIN workflows w ON w.id = s.workflow_id JOIN repos r ON r.id = w.repo_id
+       ${wf ? "WHERE s.workflow_id = ?" : ""} ORDER BY s.next_run`,
+    ).bind(...(wf ? [wf] : [])).all();
+    return json(rows.results);
+  }
+
+  if (path === "/schedules" && method === "POST") {
+    const b = (await req.json().catch(() => ({}))) as { workflow_id?: number; cron?: string };
+    const cron = String(b.cron || "").trim().replace(/\s+/g, " ");
+    const w = await findWorkflow(env, Number(b.workflow_id));
+    let next: number;
+    try { next = nextRun(cron, Date.now(), Number(env.TZ_OFFSET_MINUTES || 0)); } catch (e) { throw new HttpError(400, (e as Error).message); }
+    if (!(await workflowInfo(env, w)).dispatch) throw new HttpError(409, "This workflow has no workflow_dispatch trigger, so it can't be scheduled from here");
+    const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM schedules WHERE workflow_id = ?").bind(w.id).first<{ n: number }>();
+    if ((n?.n ?? 0) >= 5) throw new HttpError(400, "Up to 5 schedules per workflow");
+    await env.DB.prepare("INSERT INTO schedules (workflow_id, cron, next_run, created_at) VALUES (?, ?, ?, ?)").bind(w.id, cron, next, Date.now()).run();
+    return json({ ok: true });
+  }
+
+  if ((m = /^\/schedules\/(\d+)$/.exec(path)) && method === "PATCH") {
+    const b = (await req.json().catch(() => ({}))) as { enabled?: boolean };
+    const row = await env.DB.prepare("SELECT cron FROM schedules WHERE id = ?").bind(Number(m[1])).first<{ cron: string }>();
+    if (!row) throw new HttpError(404, "Schedule not found");
+    const on = b.enabled ? 1 : 0;
+    await env.DB.prepare("UPDATE schedules SET enabled = ?, next_run = ?, last_error = NULL WHERE id = ?")
+      .bind(on, nextRun(row.cron, Date.now(), Number(env.TZ_OFFSET_MINUTES || 0)), Number(m[1])).run();
+    return json({ ok: true });
+  }
+
+  if ((m = /^\/schedules\/(\d+)$/.exec(path)) && method === "DELETE") {
+    await env.DB.prepare("DELETE FROM schedules WHERE id = ?").bind(Number(m[1])).run();
+    return json({ ok: true });
   }
 
   if ((m = /^\/workflows\/(\d+)\/info$/.exec(path)) && method === "GET") {

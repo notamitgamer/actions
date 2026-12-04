@@ -243,9 +243,26 @@ async function wfAction(w) {
   const box = $("#wfact"); if (!box || state.sheetWf !== w.id) return;
   const cron = i.crons.length ? `<h3>Schedule</h3><div class="t3">${i.crons.map((c) => `<code>${esc(c)}</code>`).join(" ")} (UTC, set in the workflow file)</div>` : "";
   box.innerHTML = i.dispatch
-    ? `<div class="btns"><button class="btn pri" data-act="dispatch" data-id="${w.id}">${ic("bolt")} Run now on ${esc(i.ref)}</button></div>${cron}`
+    ? `<div class="btns"><button class="btn pri" data-act="dispatch" data-id="${w.id}">${ic("bolt")} Run now on ${esc(i.ref)}</button></div>${cron}<div id="wfsched"></div>`
     : `<div class="btns"><a class="btn pri" href="${esc(triggerUrl(w))}" target="_blank" rel="noopener">${ic("bolt")} Open on GitHub</a></div><div class="hint">${esc(i.reason)}</div>${cron}`;
+  if (i.dispatch) loadSched(w.id);
 }
+const PRESETS = [["0 * * * *", "Every hour"], ["0 */6 * * *", "Every 6 hours"], ["0 9 * * *", "Every day at 9:00"], ["0 9 * * 1", "Every Monday at 9:00"], ["", "Custom…"]];
+async function loadSched(id) {
+  const box = $("#wfsched"); if (!box) return;
+  let rows = [];
+  try { rows = await api(`/schedules?workflow=${id}`); } catch (e) { box.innerHTML = `<div class="hint">${esc(e.message)}</div>`; return; }
+  if (state.sheetWf !== id) return;
+  box.innerHTML = `<h3>Dashboard schedules</h3>` + (rows.length ? rows.map((s) => `<div class="srow ${s.enabled ? "" : "off"}">
+      <div class="grow"><code>${esc(s.cron)}</code><div class="t3">${s.enabled ? "next " + stamp(s.next_run) : "paused"}${s.last_run ? " · last " + stamp(s.last_run) : ""}</div>${s.last_error ? `<div class="t3 bad">${esc(s.last_error)}</div>` : ""}</div>
+      <button class="mini" data-act="schedtoggle" data-id="${s.id}" data-on="${s.enabled ? 0 : 1}" data-wf="${id}">${s.enabled ? "Pause" : "Resume"}</button>
+      <button class="mini" data-act="scheddel" data-id="${s.id}" data-wf="${id}" aria-label="Delete schedule">${ic("x")}</button></div>`).join("") : `<div class="hint">No schedules yet. Times are in your timezone.</div>`)
+    + `<div class="sform"><select id="schedpre" aria-label="Preset">${PRESETS.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select>
+      <input id="schedcron" placeholder="m h dom mon dow" autocapitalize="off" spellcheck="false" hidden>
+      <button class="btn" data-act="schedadd" data-id="${id}">${ic("clock")} Add</button></div>`;
+}
+document.addEventListener("change", (e) => { if (e.target.id === "schedpre") { const c = $("#schedcron"); c.hidden = !!e.target.value; if (!c.hidden) c.focus(); } });
+async function schedCall(fn, id) { try { await fn(); loadSched(id); } catch (e) { toast(e.message); } }
 async function dispatchWf(id, btn) {
   if (btn.disabled) return; btn.disabled = true; const t = btn.innerHTML; btn.innerHTML = `${ic("bolt")} Starting…`;
   try {
@@ -444,6 +461,9 @@ document.addEventListener("click", (e) => {
   else if (act === "wf") location.hash = "#wf/" + id;
   else if (act === "wfruns") { state.workflow = Number(id); state.wfName = t.dataset.name || ""; state.repo = 0; state.filter = "all"; state.mounted = ""; hideSheet(); location.hash = "#runs"; }
   else if (act === "dispatch") dispatchWf(id, t);
+  else if (act === "schedadd") { const v = $("#schedpre").value || $("#schedcron").value; schedCall(() => api("/schedules", { method: "POST", body: { workflow_id: Number(id), cron: v } }), Number(id)); }
+  else if (act === "schedtoggle") schedCall(() => api(`/schedules/${id}`, { method: "PATCH", body: { enabled: t.dataset.on === "1" } }), Number(t.dataset.wf));
+  else if (act === "scheddel") schedCall(() => api(`/schedules/${id}`, { method: "DELETE" }), Number(t.dataset.wf));
   else if (act === "job") toggleJob(id);
   else if (act === "arch") {
     const box = $("#archbox"); box.innerHTML = '<div class="t3" style="margin-top:12px">Loading archived log…</div>';
