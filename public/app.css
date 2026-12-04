@@ -226,3 +226,12 @@ nav a.pop .pl{animation:ppulse .7s ease-in-out}
 @keyframes ppop{0%{transform:scale(1)}40%{transform:scale(1.15)}100%{transform:scale(1)}}
 @keyframes ppulse{0%,100%{opacity:1}50%{opacity:.3}}
 @media (prefers-reduced-motion:reduce){nav a.pop .pp,nav a.pop .pl{animation:none}}
+
+/* schedules */
+.srow{display:flex;align-items:center;gap:8px;padding:10px 12px;margin-bottom:8px;border:1px solid var(--line);border-radius:14px;background:var(--surface)}
+.srow.off{opacity:.6}.srow .grow{flex:1;min-width:0}.srow code{color:var(--acc)}.t3.bad{color:var(--bad);white-space:normal}
+.mini{min-height:36px;padding:0 12px;border-radius:10px;border:1px solid var(--line2);background:var(--surface2);font-size:12px}
+.mini .ic{width:14px;height:14px}
+.sform{display:grid;grid-template-columns:1fr auto;gap:8px;margin-top:10px}
+.sform select,.sform input{min-height:44px;border-radius:12px;border:1px solid var(--line2);background:var(--surface);padding:0 10px;font-size:16px}
+.sform input{grid-column:1/-1;grid-row:2}

@@ -40,3 +40,15 @@ for (const type of ["pkcs1", "pkcs8"] as const) {
     assert.ok(createVerify("RSA-SHA256").update(`${h}.${p}`).verify(publicKey as string, Buffer.from(s, "base64url")));
   });
 }
+
+import { nextRun } from "../src/cron.ts";
+test("cron: next run in IST, steps, weekdays, and rejects junk", () => {
+  const at = (s: string) => Date.parse(s);
+  // 2026-12-04 08:00 IST = 02:30 UTC. "0 9 * * *" in IST -> 09:00 IST same day = 03:30 UTC
+  assert.equal(nextRun("0 9 * * *", at("2026-12-04T02:30:00Z"), 330), at("2026-12-04T03:30:00Z"));
+  assert.equal(nextRun("0 9 * * *", at("2026-12-04T03:30:00Z"), 330), at("2026-12-05T03:30:00Z")); // strictly after
+  assert.equal(nextRun("*/15 * * * *", at("2026-12-04T10:07:30Z"), 0), at("2026-12-04T10:15:00Z"));
+  assert.equal(nextRun("0 9 * * 1", at("2026-12-04T00:00:00Z"), 0), at("2026-12-07T09:00:00Z")); // Friday -> Monday
+  assert.equal(nextRun("30 2 29 2 *", at("2026-12-04T00:00:00Z"), 0), at("2028-02-29T02:30:00Z"));
+  for (const bad of ["* * * *", "61 * * * *", "*/0 * * * *", "a b c d e"]) assert.throws(() => nextRun(bad, 0, 0));
+});
