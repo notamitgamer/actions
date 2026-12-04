@@ -246,3 +246,4 @@ nav a.pop .hand{animation:hand .6s cubic-bezier(.4,0,.2,1)}
 .sform{display:grid;grid-template-columns:1fr;gap:10px}.sform .sfields label{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .sform input[type=number]{width:84px;text-align:center}.sform input[type=time]{min-width:130px}.sform .sfields>input{width:100%}.sprev b{color:var(--text)}.sprev.bad{color:var(--bad)}.sprev .warn{color:var(--warn);margin-top:6px}
 .sform input{grid-column:auto;grid-row:auto}
+.words{color:var(--mute);font-size:12.5px;margin-top:3px}.srow code{display:inline-block}

@@ -241,7 +241,7 @@ async function wfAction(w) {
   let i;
   try { i = await api(`/workflows/${w.id}/info`); } catch (e) { i = { dispatch: false, crons: [], reason: e.message }; }
   const box = $("#wfact"); if (!box || state.sheetWf !== w.id) return;
-  const cron = i.crons.length ? `<h3>Schedule</h3><div class="t3">${i.crons.map((c) => `<code>${esc(c)}</code>`).join(" ")} (UTC, set in the workflow file)</div>` : "";
+  const cron = i.crons.length ? `<h3>Set in the workflow file <span class="t3">UTC, run by GitHub</span></h3>${i.crons.map((c) => `<div class="srow"><div class="grow">${cronLine(c, 1)}</div></div>`).join("")}` : "";
   box.innerHTML = i.dispatch
     ? `<div class="btns"><button class="btn pri" data-act="dispatch" data-id="${w.id}">${ic("bolt")} Run now on ${esc(i.ref)}</button></div>${cron}<div id="wfsched"></div>`
     : `<div class="btns"><a class="btn pri" href="${esc(triggerUrl(w))}" target="_blank" rel="noopener">${ic("bolt")} Open on GitHub</a></div><div class="hint">${esc(i.reason)}</div>${cron}`;
@@ -282,7 +282,7 @@ async function loadSched(id) {
   try { rows = await api(`/schedules?workflow=${id}`); } catch (e) { box.innerHTML = `<div class="hint">${esc(e.message)}</div>`; return; }
   if (state.sheetWf !== id) return;
   box.innerHTML = `<h3>Dashboard schedules</h3>` + (rows.length ? rows.map((s) => `<div class="srow ${s.enabled ? "" : "off"}">
-      <div class="grow"><code>${esc(s.cron)}</code><div class="t3">${s.enabled ? "next " + stamp(s.next_run) : "paused"}${s.last_run ? " · last " + stamp(s.last_run) : ""}</div>${s.last_error ? `<div class="t3 bad">${esc(s.last_error)}</div>` : ""}</div>
+      <div class="grow">${cronLine(s.cron)}<div class="t3">${s.enabled ? "next " + stamp(s.next_run) : "paused"}${s.last_run ? " · last " + stamp(s.last_run) : ""}</div>${s.last_error ? `<div class="t3 bad">${esc(s.last_error)}</div>` : ""}</div>
       <button class="mini" data-act="schedtoggle" data-id="${s.id}" data-on="${s.enabled ? 0 : 1}" data-wf="${id}">${s.enabled ? "Pause" : "Resume"}</button>
       <button class="mini" data-act="scheddel" data-id="${s.id}" data-wf="${id}" aria-label="Delete schedule">${ic("x")}</button></div>`).join("") : `<div class="hint">No schedules yet. Times are in your timezone.</div>`)
     + schedForm(id);
@@ -368,6 +368,26 @@ async function copyText(t) {
 }
 
 /* ---------- status ---------- */
+/** Plain-English reading of common cron shapes; "" when it isn't one we can say simply. */
+function cronWords(expr) {
+  const f = expr.trim().split(/\s+/); if (f.length !== 5) return "";
+  const [mi, h, dom, mon, dow] = f, n = (x) => /^\d+$/.test(x);
+  const t = (H, M) => `${H % 12 || 12}:${String(M).padStart(2, "0")} ${H >= 12 ? "pm" : "am"}`;
+  const step = /^\*\/(\d+)$/;
+  if (dom !== "*" || mon !== "*") return "";
+  if (h === "*" && dow === "*") {
+    if (mi === "*") return "Every minute";
+    if (step.test(mi)) return `Every ${mi.match(step)[1]} minutes`;
+    if (n(mi)) return `Every hour at :${mi.padStart(2, "0")}`;
+  }
+  if (dow === "*" && n(mi)) {
+    if (step.test(h)) { const k = Number(h.match(step)[1]); return k === 1 ? `Every hour at :${mi.padStart(2, "0")}` : `Every ${k} hours at :${mi.padStart(2, "0")}`; }
+    if (n(h)) return `Every day at ${t(Number(h), Number(mi))}`;
+  }
+  if (n(dow) && n(mi) && n(h)) return `Every ${DAYS[Number(dow) % 7]} at ${t(Number(h), Number(mi))}`;
+  return "";
+}
+const cronLine = (c, utc) => { const w = cronWords(c) + (utc && /[ap]m$/.test(cronWords(c)) ? " UTC" : ""); return `<code>${esc(c)}</code>${w ? `<div class="words">${esc(w)}</div>` : ""}`; };
 async function showSchedules(fresh) {
   const my = ++state.seq;
   if (fresh) { view.innerHTML = skeleton(3); state.mounted = "schedules"; scrollTo(0, 0); }
@@ -375,12 +395,12 @@ async function showSchedules(fresh) {
   if (my !== state.seq) return;
   state.summary = s; state.tz = s.tz; state.fetchedAt = Date.now();
   const man = o.managed.map((x) => `<div class="srow ${x.enabled ? "" : "off"}">
-      <div class="grow" data-act="wf" data-id="${x.workflow_id}"><b class="nm">${esc(x.workflow)}</b><div class="t3">${esc(x.repo)}</div><code>${esc(x.cron)}</code>
+      <div class="grow" data-act="wf" data-id="${x.workflow_id}"><b class="nm">${esc(x.workflow)}</b><div class="t3">${esc(x.repo)}</div>${cronLine(x.cron)}
         <div class="t3">${x.enabled ? "next " + stamp(x.next_run) : "paused"}${x.last_run ? " · last " + stamp(x.last_run) : ""}</div>${x.last_error ? `<div class="t3 bad">${esc(x.last_error)}</div>` : ""}</div>
       <button class="mini" data-act="stoggle" data-id="${x.id}" data-on="${x.enabled ? 0 : 1}">${x.enabled ? "Pause" : "Resume"}</button>
       <button class="mini" data-act="sdel" data-id="${x.id}" aria-label="Delete schedule">${ic("x")}</button></div>`).join("");
   const fil = o.files.map((x) => `<div class="srow" data-act="wf" data-id="${x.id}"><div class="grow"><b class="nm">${esc(x.name)}</b><div class="t3">${esc(x.repo)}</div>
-      <div>${x.crons.map((c) => `<code>${esc(c)}</code>`).join(" ")}</div><div class="t3">${x.last_run ? "last run " + esc(ago(x.last_run)) : "no runs yet"}</div></div>${ic("chev")}</div>`).join("");
+      <div>${x.crons.map((c) => cronLine(c, 1)).join("")}</div><div class="t3">${x.last_run ? "last run " + esc(ago(x.last_run)) : "no runs yet"}</div></div>${ic("chev")}</div>`).join("");
   view.innerHTML = `<h3 class="first">Run by this dashboard</h3>${man || `<div class="hint">Nothing yet. Open a workflow that supports Run now and add a schedule.</div>`}
     <h3>Set in workflow files <span class="t3">UTC, run by GitHub</span></h3>${fil || `<div class="hint">No cron schedules found in your workflow files yet. They are checked in the background, a few per minute.</div>`}`;
   updateSub();
