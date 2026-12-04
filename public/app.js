@@ -424,7 +424,7 @@ async function showStatus(fresh) {
     <section class="card"><h2>Setup</h2>${row("Failure alerts", s.alerts ? "success" : "none", s.alerts ? "on" : "off")}${row("Log archive", s.archive ? "success" : "none", s.archive ? "on" : "off")}</section>
     <div class="btns"><button class="btn pri" data-act="sync">${ic("refresh")} Sync now</button><button class="btn" data-act="resync">${ic("clock")} Re-import history</button>
       <button class="btn bad" data-act="signout">${ic("out")} Sign out</button></div>
-    <div class="hint" style="margin-top:18px">Font: Noto Sans Mono (SIL OFL)</div>`;
+    <div class="hint" style="margin-top:18px">Font: Noto Sans (SIL OFL)</div>`;
   updateSub();
 }
 

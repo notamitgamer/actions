@@ -46,7 +46,7 @@ Open **Status**. *Webhooks* shows when the last one arrived. If it says "never r
 - Free plan: 10 ms CPU and 50 outbound requests per call, so sync works in small steps and unchanged repos answer from GitHub's ETag cache.
 - New repos import their last ~300 runs gradually, two repos per minute.
 - GitHub keeps logs about 90 days; the archiver picks up runs from the last 85 days. Scrubbing of archived logs is best effort, so keep the bucket private.
-- Font: Noto Sans Mono, self-hosted (SIL Open Font License, see `public/fonts/`).
+- Font: Noto Sans, self-hosted (SIL Open Font License, see `public/fonts/`).
 
 ## Development
 

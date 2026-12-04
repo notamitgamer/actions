@@ -1,6 +1,6 @@
 // Caches only the static app shell so the app opens instantly. API, login and logs always go to the network.
-const CACHE = "shell-v12";
-const SHELL = ["/", "/app.css", "/app.js", "/icon.svg", "/manifest.webmanifest", "/fonts/noto-sans-mono-latin-wght-normal.woff2"];
+const CACHE = "shell-v13";
+const SHELL = ["/", "/app.css", "/app.js", "/icon.svg", "/manifest.webmanifest", "/fonts/noto-sans-latin-wght-normal.woff2"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
