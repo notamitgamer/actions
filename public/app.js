@@ -196,7 +196,7 @@ function wfCard(w) {
   return `<div class="card row" data-act="wf" data-id="${w.id}" role="button" tabindex="0">${sicon(k)}
     <div class="grow"><div class="t1">${esc(w.name)}${w.state !== "active" ? ' <span class="pill">off</span>' : ""}</div>
     <div class="t3">${esc(file)} · ${last ? esc(ago(last.created_at)) : "no runs yet"}</div>${strip(w)}</div>
-    <a class="bolt" href="${esc(triggerUrl(w))}" target="_blank" rel="noopener" aria-label="Trigger ${esc(w.name)} on GitHub">${ic("bolt")}</a></div>`;
+    <a class="bolt${w.dispatch === 0 ? " dim" : ""}" href="${esc(triggerUrl(w))}" target="_blank" rel="noopener" aria-label="Open ${esc(w.name)} on GitHub"${w.dispatch === 0 ? ' title="Can\'t be started by hand: no workflow_dispatch"' : ""}>${ic("bolt")}</a></div>`;
 }
 async function showWorkflows(fresh) {
   const my = ++state.seq;
