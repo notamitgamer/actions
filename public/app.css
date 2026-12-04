@@ -235,3 +235,14 @@ nav a.pop .pl{animation:ppulse .7s ease-in-out}
 .sform{display:grid;grid-template-columns:1fr auto;gap:8px;margin-top:10px}
 .sform select,.sform input{min-height:44px;border-radius:12px;border:1px solid var(--line2);background:var(--surface);padding:0 10px;font-size:16px}
 .sform input{grid-column:1/-1;grid-row:2}
+
+h3.first{margin-top:6px}h3 .t3{display:inline;text-transform:none;letter-spacing:0;margin-left:6px}
+.srow .nm{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.srow[data-act]{cursor:pointer}.srow .grow[data-act]{cursor:pointer}.srow>.ic{width:16px;height:16px;color:var(--faint)}
+nav .hand{transform-box:view-box;transform-origin:12px 12px}
+nav a.pop .hand{animation:hand .6s cubic-bezier(.4,0,.2,1)}
+@keyframes hand{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){nav a.pop .hand{animation:none}}
+.sform{display:grid;grid-template-columns:1fr;gap:10px}.sform .sfields label{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.sform input[type=number]{width:84px;text-align:center}.sform input[type=time]{min-width:130px}.sform .sfields>input{width:100%}.sprev b{color:var(--text)}.sprev.bad{color:var(--bad)}.sprev .warn{color:var(--warn);margin-top:6px}
+.sform input{grid-column:auto;grid-row:auto}

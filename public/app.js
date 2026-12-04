@@ -83,7 +83,7 @@ function toast(msg) {
 /* ---------- header ---------- */
 function setTab(tab) {
   state.tab = tab;
-  $("#title").textContent = { runs: "Runs", workflows: "Workflows", status: "Status" }[tab];
+  $("#title").textContent = { runs: "Runs", workflows: "Workflows", schedules: "Schedules", status: "Status" }[tab];
   $$("nav a").forEach((a) => { const on = a.dataset.t === tab; a.classList.toggle("on", on); on ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"); });
 }
 function updateSub() {
@@ -247,7 +247,35 @@ async function wfAction(w) {
     : `<div class="btns"><a class="btn pri" href="${esc(triggerUrl(w))}" target="_blank" rel="noopener">${ic("bolt")} Open on GitHub</a></div><div class="hint">${esc(i.reason)}</div>${cron}`;
   if (i.dispatch) loadSched(w.id);
 }
-const PRESETS = [["0 * * * *", "Every hour"], ["0 */6 * * *", "Every 6 hours"], ["0 9 * * *", "Every day at 9:00"], ["0 9 * * 1", "Every Monday at 9:00"], ["", "Custom…"]];
+const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const schedForm = (id) => `<div class="sform">
+  <select id="smode" aria-label="How often"><option value="min">Every few minutes</option><option value="hour">Every few hours</option><option value="day">Every day</option><option value="week">Every week</option><option value="adv">Advanced (cron)</option></select>
+  <div id="sfields" class="sfields"></div><div id="sprev" class="sprev hint"></div>
+  <button class="btn pri" data-act="schedadd" data-id="${id}">${ic("clock")} Add schedule</button></div>`;
+function sFields() {
+  const m = $("#smode").value, box = $("#sfields");
+  box.innerHTML = m === "min" ? `<label>Every <input id="sn" type="number" min="1" max="59" value="30" inputmode="numeric"> minutes</label>`
+    : m === "hour" ? `<label>Every <input id="sn" type="number" min="1" max="23" value="6" inputmode="numeric"> hours</label>`
+    : m === "day" ? `<label>At <input id="st" type="time" value="09:00"></label>`
+    : m === "week" ? `<label><select id="sd">${DAYS.map((d, i) => `<option value="${i}" ${i === 1 ? "selected" : ""}>${d}</option>`).join("")}</select> at <input id="st" type="time" value="09:00"></label>`
+    : `<input id="sc" placeholder="minute hour day month weekday" value="*/30 * * * *" autocapitalize="off" spellcheck="false"><div class="hint">Five fields. <code>1 * * * *</code> is minute 1 of every hour; <code>*/1 * * * *</code> is every minute.</div>`;
+  sPreview();
+}
+function sCron() {
+  const m = $("#smode").value, n = Math.max(1, Number(($("#sn") || {}).value) || 1), [h, mi] = ((($("#st") || {}).value) || "09:00").split(":").map(Number);
+  return m === "min" ? (n === 1 ? "* * * * *" : `*/${n} * * * *`) : m === "hour" ? (n === 1 ? "0 * * * *" : `0 */${n} * * *`)
+    : m === "day" ? `${mi} ${h} * * *` : m === "week" ? `${mi} ${h} * * ${$("#sd").value}` : $("#sc").value.trim();
+}
+let sTimer = 0;
+function sPreview() {
+  clearTimeout(sTimer);
+  sTimer = setTimeout(async () => {
+    const p = $("#sprev"); if (!p) return;
+    try { const r = await api("/schedules/preview?cron=" + encodeURIComponent(sCron())); if ($("#sprev") !== p) return;
+      p.className = "sprev hint"; p.innerHTML = `Runs next at <b>${r.next.map((t) => esc(stamp(t))).join("</b>, <b>")}</b>${r.note ? `<div class="warn">${esc(r.note)}</div>` : ""}`;
+    } catch (e) { p.className = "sprev hint bad"; p.textContent = e.message; }
+  }, 250);
+}
 async function loadSched(id) {
   const box = $("#wfsched"); if (!box) return;
   let rows = [];
@@ -257,11 +285,11 @@ async function loadSched(id) {
       <div class="grow"><code>${esc(s.cron)}</code><div class="t3">${s.enabled ? "next " + stamp(s.next_run) : "paused"}${s.last_run ? " · last " + stamp(s.last_run) : ""}</div>${s.last_error ? `<div class="t3 bad">${esc(s.last_error)}</div>` : ""}</div>
       <button class="mini" data-act="schedtoggle" data-id="${s.id}" data-on="${s.enabled ? 0 : 1}" data-wf="${id}">${s.enabled ? "Pause" : "Resume"}</button>
       <button class="mini" data-act="scheddel" data-id="${s.id}" data-wf="${id}" aria-label="Delete schedule">${ic("x")}</button></div>`).join("") : `<div class="hint">No schedules yet. Times are in your timezone.</div>`)
-    + `<div class="sform"><select id="schedpre" aria-label="Preset">${PRESETS.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select>
-      <input id="schedcron" placeholder="m h dom mon dow" autocapitalize="off" spellcheck="false" hidden>
-      <button class="btn" data-act="schedadd" data-id="${id}">${ic("clock")} Add</button></div>`;
+    + schedForm(id);
+  sFields();
 }
-document.addEventListener("change", (e) => { if (e.target.id === "schedpre") { const c = $("#schedcron"); c.hidden = !!e.target.value; if (!c.hidden) c.focus(); } });
+document.addEventListener("change", (e) => { if (e.target.id === "smode") sFields(); else if (e.target.closest("#sfields")) sPreview(); });
+document.addEventListener("input", (e) => { if (e.target.closest("#sfields")) sPreview(); });
 async function schedCall(fn, id) { try { await fn(); loadSched(id); } catch (e) { toast(e.message); } }
 async function dispatchWf(id, btn) {
   if (btn.disabled) return; btn.disabled = true; const t = btn.innerHTML; btn.innerHTML = `${ic("bolt")} Starting…`;
@@ -340,6 +368,23 @@ async function copyText(t) {
 }
 
 /* ---------- status ---------- */
+async function showSchedules(fresh) {
+  const my = ++state.seq;
+  if (fresh) { view.innerHTML = skeleton(3); state.mounted = "schedules"; scrollTo(0, 0); }
+  const [o, s] = await Promise.all([api("/schedules/overview"), state.summary ? Promise.resolve(state.summary) : api("/summary")]);
+  if (my !== state.seq) return;
+  state.summary = s; state.tz = s.tz; state.fetchedAt = Date.now();
+  const man = o.managed.map((x) => `<div class="srow ${x.enabled ? "" : "off"}">
+      <div class="grow" data-act="wf" data-id="${x.workflow_id}"><b class="nm">${esc(x.workflow)}</b><div class="t3">${esc(x.repo)}</div><code>${esc(x.cron)}</code>
+        <div class="t3">${x.enabled ? "next " + stamp(x.next_run) : "paused"}${x.last_run ? " · last " + stamp(x.last_run) : ""}</div>${x.last_error ? `<div class="t3 bad">${esc(x.last_error)}</div>` : ""}</div>
+      <button class="mini" data-act="stoggle" data-id="${x.id}" data-on="${x.enabled ? 0 : 1}">${x.enabled ? "Pause" : "Resume"}</button>
+      <button class="mini" data-act="sdel" data-id="${x.id}" aria-label="Delete schedule">${ic("x")}</button></div>`).join("");
+  const fil = o.files.map((x) => `<div class="srow" data-act="wf" data-id="${x.id}"><div class="grow"><b class="nm">${esc(x.name)}</b><div class="t3">${esc(x.repo)}</div>
+      <div>${x.crons.map((c) => `<code>${esc(c)}</code>`).join(" ")}</div><div class="t3">${x.last_run ? "last run " + esc(ago(x.last_run)) : "no runs yet"}</div></div>${ic("chev")}</div>`).join("");
+  view.innerHTML = `<h3 class="first">Run by this dashboard</h3>${man || `<div class="hint">Nothing yet. Open a workflow that supports Run now and add a schedule.</div>`}
+    <h3>Set in workflow files <span class="t3">UTC, run by GitHub</span></h3>${fil || `<div class="hint">No cron schedules found in your workflow files yet. They are checked in the background, a few per minute.</div>`}`;
+  updateSub();
+}
 async function showStatus(fresh) {
   const my = ++state.seq;
   if (fresh) { view.innerHTML = skeleton(4); state.mounted = "status"; scrollTo(0, 0); }
@@ -409,14 +454,14 @@ sec.addEventListener("touchend", endDrag); sec.addEventListener("touchcancel", e
 async function show(tab) {
   const fresh = state.mounted !== tab;
   setTab(tab);
-  if (tab === "runs") await showRuns(fresh); else if (tab === "workflows") await showWorkflows(fresh); else await showStatus(fresh);
+  if (tab === "runs") await showRuns(fresh); else if (tab === "workflows") await showWorkflows(fresh); else if (tab === "schedules") await showSchedules(fresh); else await showStatus(fresh);
 }
 async function route() {
   const [name, arg] = (location.hash.slice(1) || "runs").split("/");
   try {
     if (name === "run" || name === "wf") { if (!state.mounted) await show("runs"); return name === "run" ? runSheet(Number(arg)) : wfSheet(Number(arg)); }
     hideSheet();
-    await show(["runs", "workflows", "status"].includes(name) ? name : "runs");
+    await show(["runs", "workflows", "schedules", "status"].includes(name) ? name : "runs");
   } catch (e) {
     if (e.message !== "signing in") view.innerHTML = empty("alert", "Couldn't load", e.message, '<div class="btns"><button class="btn" data-act="retry">Try again</button></div>');
   }
@@ -461,7 +506,9 @@ document.addEventListener("click", (e) => {
   else if (act === "wf") location.hash = "#wf/" + id;
   else if (act === "wfruns") { state.workflow = Number(id); state.wfName = t.dataset.name || ""; state.repo = 0; state.filter = "all"; state.mounted = ""; hideSheet(); location.hash = "#runs"; }
   else if (act === "dispatch") dispatchWf(id, t);
-  else if (act === "schedadd") { const v = $("#schedpre").value || $("#schedcron").value; schedCall(() => api("/schedules", { method: "POST", body: { workflow_id: Number(id), cron: v } }), Number(id)); }
+  else if (act === "stoggle") { api(`/schedules/${id}`, { method: "PATCH", body: { enabled: t.dataset.on === "1" } }).then(() => showSchedules(false)).catch((e) => toast(e.message)); }
+  else if (act === "sdel") { api(`/schedules/${id}`, { method: "DELETE" }).then(() => showSchedules(false)).catch((e) => toast(e.message)); }
+  else if (act === "schedadd") { const v = sCron(); schedCall(() => api("/schedules", { method: "POST", body: { workflow_id: Number(id), cron: v } }), Number(id)); }
   else if (act === "schedtoggle") schedCall(() => api(`/schedules/${id}`, { method: "PATCH", body: { enabled: t.dataset.on === "1" } }), Number(t.dataset.wf));
   else if (act === "scheddel") schedCall(() => api(`/schedules/${id}`, { method: "DELETE" }), Number(t.dataset.wf));
   else if (act === "job") toggleJob(id);
