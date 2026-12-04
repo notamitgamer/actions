@@ -14,6 +14,10 @@ import zipfile
 
 from huggingface_hub import HfApi
 
+if not all(os.environ.get(k) for k in ("ARCHIVE_TOKEN", "HF_TOKEN", "HF_BUCKET")):
+    print("Log archive is not set up (needs secrets ARCHIVE_TOKEN, HF_TOKEN and variable HF_BUCKET). Nothing to do.")
+    sys.exit(0)
+
 BASE = os.environ["DASHBOARD_URL"].rstrip("/")
 AUTH = {"Authorization": f"Bearer {os.environ['ARCHIVE_TOKEN']}", "Content-Type": "application/json", "User-Agent": "archiver"}
 MAX_BYTES = 40 * 1024 * 1024
@@ -29,8 +33,13 @@ SCRUB = re.compile(
 
 def call(path, payload=None):
     req = urllib.request.Request(BASE + path, data=None if payload is None else json.dumps(payload).encode(), headers=AUTH)
-    with urllib.request.urlopen(req, timeout=60) as r:
-        return json.load(r)
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            sys.exit(f"Dashboard said {e.code}: the ARCHIVE_TOKEN secret here must equal the ARCHIVE_TOKEN secret set on the Cloudflare Worker.")
+        raise
 
 
 def fetch_log(url):
