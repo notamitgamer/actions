@@ -138,9 +138,10 @@ export async function api(req: Request, env: Env, url: URL): Promise<Response> {
 
   if (path === "/schedules/overview" && method === "GET") {
     const [managed, files] = await Promise.all([
-      env.DB.prepare(`SELECT s.*, w.name AS workflow, r.full_name AS repo FROM schedules s JOIN workflows w ON w.id = s.workflow_id JOIN repos r ON r.id = w.repo_id ORDER BY s.enabled DESC, s.next_run`).all(),
+      env.DB.prepare(`SELECT s.*, w.name AS workflow, r.full_name AS repo, (SELECT status || '|' || COALESCE(conclusion,'') FROM runs WHERE workflow_id = w.id ORDER BY created_at DESC LIMIT 1) AS last_result FROM schedules s JOIN workflows w ON w.id = s.workflow_id JOIN repos r ON r.id = w.repo_id ORDER BY s.enabled DESC, s.next_run`).all(),
       env.DB.prepare(`SELECT w.id, w.name, w.path, r.full_name AS repo, i.dispatch, i.crons,
-          (SELECT created_at FROM runs WHERE workflow_id = w.id ORDER BY created_at DESC LIMIT 1) AS last_run
+          (SELECT created_at FROM runs WHERE workflow_id = w.id ORDER BY created_at DESC LIMIT 1) AS last_run,
+          (SELECT status || '|' || COALESCE(conclusion,'') FROM runs WHERE workflow_id = w.id ORDER BY created_at DESC LIMIT 1) AS last_result
         FROM workflow_info i JOIN workflows w ON w.id = i.workflow_id JOIN repos r ON r.id = w.repo_id
         WHERE i.crons <> '[]' AND w.state = 'active' ORDER BY r.full_name, w.name`).all(),
     ]);
