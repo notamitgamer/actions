@@ -126,6 +126,12 @@ function repoPicker(items, cur, act, total) {
     <div class="ddp" hidden><div class="ddsearch">${ic("search")}<input class="ddq" type="search" placeholder="Search repos" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Search repos"></div>
     <div class="ddl">${row("", "All repos", "every repository", !sel)}${items.map((i) => row(i.id, i.name, i.owner, sel && sel.id === i.id)).join("")}<div class="ddnone" hidden>No repo matches</div></div></div></div>`;
 }
+function resPill(v) {
+  if (!v) return "";
+  const [st, c] = v.split("|");
+  const [cls, txt] = st !== "completed" ? ["", st === "queued" ? "Queued" : "Running"] : c === "success" ? ["ok", "Passed"] : c === "cancelled" || c === "skipped" ? ["warn", c === "skipped" ? "Skipped" : "Cancelled"] : ["bad", "Failed"];
+  return `<span class="pill ${cls}">${txt}</span>`;
+}
 function chipsHTML(s) {
   const w = s.week || {};
   const st = [["all", "All", 0], ["failure", "Failed", w.failure || 0], ["active", "Running", w.active || 0], ["success", "Passed", 0]];
@@ -396,14 +402,23 @@ async function showSchedules(fresh) {
   state.summary = s; state.tz = s.tz; state.fetchedAt = Date.now();
   const man = o.managed.map((x) => `<div class="srow ${x.enabled ? "" : "off"}">
       <div class="grow" data-act="wf" data-id="${x.workflow_id}"><b class="nm">${esc(x.workflow)}</b><div class="t3">${esc(x.repo)}</div>${cronLine(x.cron)}
-        <div class="t3">${x.enabled ? "next " + stamp(x.next_run) : "paused"}${x.last_run ? " · last " + stamp(x.last_run) : ""}</div>${x.last_error ? `<div class="t3 bad">${esc(x.last_error)}</div>` : ""}</div>
+        <div class="t3">${x.enabled ? "next " + stamp(x.next_run) : "paused"}${x.last_run ? " · last " + stamp(x.last_run) : ""}</div>${x.last_result ? `<div style="margin-top:5px">${resPill(x.last_result)} <span class="t3">latest run</span></div>` : ""}${x.last_error ? `<div class="t3 bad">${esc(x.last_error)}</div>` : ""}</div>
       <button class="mini" data-act="stoggle" data-id="${x.id}" data-on="${x.enabled ? 0 : 1}">${x.enabled ? "Pause" : "Resume"}</button>
       <button class="mini" data-act="sdel" data-id="${x.id}" aria-label="Delete schedule">${ic("x")}</button></div>`).join("");
   const fil = o.files.map((x) => `<div class="srow" data-act="wf" data-id="${x.id}"><div class="grow"><b class="nm">${esc(x.name)}</b><div class="t3">${esc(x.repo)}</div>
-      <div>${x.crons.map((c) => cronLine(c, 1)).join("")}</div><div class="t3">${x.last_run ? "last run " + esc(ago(x.last_run)) : "no runs yet"}</div></div>${ic("chev")}</div>`).join("");
+      <div>${x.crons.map((c) => cronLine(c, 1)).join("")}</div><div class="t3">${x.last_run ? "last run " + esc(ago(x.last_run)) : "no runs yet"} ${resPill(x.last_result)}</div></div>${ic("chev")}</div>`).join("");
   view.innerHTML = `<h3 class="first">Run by this dashboard</h3>${man || `<div class="hint">Nothing yet. Open a workflow that supports Run now and add a schedule.</div>`}
     <h3>Set in workflow files <span class="t3">UTC, run by GitHub</span></h3>${fil || `<div class="hint">No cron schedules found in your workflow files yet. They are checked in the background, a few per minute.</div>`}`;
   updateSub();
+}
+const repoLine = (r) => `<div class="kv"><span class="grow t1">${esc(r.full_name.split("/")[1])}</span>
+  <span class="v" style="font-weight:500;color:var(--faint)">${r.backfill_page ? "importing · " : ""}${r.wf} wf · ${r.last_run ? esc(ago(r.last_run)) : "no runs"}${r.private ? " · " + ic("lock") : ""}</span></div>`;
+function repoGroups(repos) {
+  if (!repos.length) return '<div class="t3">None yet. Install the GitHub App, then tap Sync now.</div>';
+  const act = repos.filter((r) => r.last_run), idle = repos.filter((r) => !r.last_run);
+  const open = state.grpOpen || (state.grpOpen = {});
+  const grp = (k, label, list) => list.length ? `<details class="grp" data-k="${k}" ${open[k] ? "open" : ""}><summary>${label} · ${list.length}</summary>${list.map(repoLine).join("")}</details>` : "";
+  return grp("act", "With runs", act) + grp("idle", "No runs yet", idle);
 }
 async function showStatus(fresh) {
   const my = ++state.seq;
@@ -419,8 +434,7 @@ async function showStatus(fresh) {
       ${wh ? "" : `<div class="help"><b>No webhook has arrived.</b> The dashboard still updates by polling, but webhooks make it instant. In your GitHub App open
         <b>Advanced → Recent deliveries</b>: a red 401 means the webhook secret differs from the Worker's, and an empty list means the webhook URL is wrong or the
         <b>Workflow run</b> event isn't ticked.</div>`}</section>
-    <section class="card"><h2>Repositories · ${s.repos.length}</h2>${s.repos.map((r) => `<div class="kv"><span class="grow t1">${esc(r.full_name.split("/")[1])}</span>
-      <span class="v" style="font-weight:500;color:var(--faint)">${r.backfill_page ? "importing · " : ""}${r.wf} wf · ${r.last_run ? esc(ago(r.last_run)) : "no runs"}${r.private ? " · " + ic("lock") : ""}</span></div>`).join("") || '<div class="t3">None yet. Install the GitHub App, then tap Sync now.</div>'}</section>
+    <section class="card"><h2>Repositories · ${s.repos.length}</h2>${repoGroups(s.repos)}</section>
     <section class="card"><h2>Setup</h2>${row("Failure alerts", s.alerts ? "success" : "none", s.alerts ? "on" : "off")}${row("Log archive", s.archive ? "success" : "none", s.archive ? "on" : "off")}</section>
     <div class="btns"><button class="btn pri" data-act="sync">${ic("refresh")} Sync now</button><button class="btn" data-act="resync">${ic("clock")} Re-import history</button>
       <button class="btn bad" data-act="signout">${ic("out")} Sign out</button></div>
@@ -511,6 +525,7 @@ function filterDd(p, v) {
 }
 document.addEventListener("input", (e) => { if (e.target.classList.contains("ddq")) filterDd(e.target.closest(".ddp"), e.target.value); });
 document.addEventListener("pointerdown", (e) => { if (!e.target.closest(".dd")) document.querySelectorAll(".ddp:not([hidden])").forEach((p) => toggleDd(p.closest(".dd"), false)); });
+document.addEventListener("toggle", (e) => { const d = e.target; if (d.classList && d.classList.contains("grp")) (state.grpOpen || (state.grpOpen = {}))[d.dataset.k] = d.open; }, true);
 document.addEventListener("click", (e) => {
   const a = e.target.closest("a[href]");
   if (a && !a.dataset.act) return; // real links (tabs, run rows, GitHub) just navigate

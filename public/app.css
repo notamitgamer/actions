@@ -248,3 +248,5 @@ nav a.pop .hand{animation:hand .6s cubic-bezier(.4,0,.2,1)}
 .sform input{grid-column:auto;grid-row:auto}
 .words{color:var(--mute);font-size:12.5px;margin-top:3px}.srow code{display:inline-block}
 .bolt.dim{color:var(--faint);background:var(--surface2)}
+
+.grp{margin-top:6px}.grp>summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:8px;padding:8px 0;color:var(--mute);font-size:13px;font-weight:600}.grp>summary::-webkit-details-marker{display:none}.grp>summary::before{content:'';width:6px;height:6px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(-45deg);transition:transform .2s}.grp[open]>summary::before{transform:rotate(45deg)}
